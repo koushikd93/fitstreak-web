@@ -1070,7 +1070,7 @@ export default function App(){
   // ── APP UPDATE BANNER ──
   // Increment APP_VERSION when you push significant updates. Users will see a banner
   // to refresh the app. They tap "Update" → page reloads → fresh code from Vercel.
-  const APP_VERSION="1.2.1"; // bump this when pushing major updates
+  const APP_VERSION="1.3.0"; // bump this when pushing major updates
   const[showUpdateBanner,setShowUpdateBanner]=useState(false);
   useEffect(()=>{
     try{
@@ -1570,236 +1570,168 @@ export default function App(){
     <div key="5" style={{...OS,textAlign:"center"}}><div style={{fontSize:64,marginBottom:16}}>{"\u{1F680}"}</div><h2 style={{fontSize:28,fontWeight:800,color:"#fff",marginBottom:8}}>You're set, {od.name}!</h2><p style={{color:"#b0b0b8",marginBottom:32,fontSize:15}}>Let's build an unbreakable streak.</p><button onClick={()=>{setU({...DU,...od,onboarded:true});setScr("app")}} style={BP}>Start My Journey {"\u26A1"}</button></div>,
   ];return <div style={AS}><div style={G1}/><div style={G2}/>{steps[os]}</div>}
 
-  // ── HOME — with Today/Week/Month stat tabs ──
+  // ── HOME — v1.3.0 "living flame" redesign ──
   const Home=()=>{
     const h=new Date().getHours();
     const gr=h<12?"Good morning":h<17?"Good afternoon":"Good evening";
     const sportMotivs=MOTIV[u.sport]||MOTIV.default;
     const q=sportMotivs[new Date().getDate()%sportMotivs.length];
-    const rec=WORKOUTS_DB.filter(w=>w.difficulty===u.level||w.difficulty==="beginner").slice(0,4);
     const tc=u.foodLogTotal||0;
-    const today=new Date().toDateString();
-    
-    // Calculate stats based on viewMode (today/week/month)
     const log=u.activityLog||[];
-    const now=Date.now();
-    const dayMs=86400000;
-    const periodMs=homeView==="today"?dayMs:homeView==="week"?dayMs*7:dayMs*30;
-    const cutoff=now-periodMs;
-    
-    const filteredLog=log.filter(a=>new Date(a.date).getTime()>=cutoff);
-    const periodSteps=homeView==="today"?(u.steps||0):filteredLog.filter(a=>a.type==="walk").reduce((sum,a)=>sum+Number(a.value||0),0);
-    const periodRun=homeView==="today"?(u.runKm||0):filteredLog.filter(a=>a.type==="run").reduce((sum,a)=>sum+Number(a.value||0),0);
-    const sleepEntries=filteredLog.filter(a=>a.type==="sleep");
-    const periodSleep=homeView==="today"?(u.sleepHours||0):sleepEntries.length>0?(sleepEntries.reduce((sum,a)=>sum+Number(a.value||0),0)/sleepEntries.length):0;
-    const periodCals=homeView==="today"?tc:filteredLog.length>0?(tc*(homeView==="week"?7:30)):0; // estimated
-    
-    // Calculate workout calories burnt
-    // Formula: minutes * MET * weight * 0.0175 (approx for moderate HIIT)
-    // Using avg weight 65kg, avg MET 7 for mixed workouts = ~8 kcal/min
-    const workoutMinsToday=(u.totalMinutes||0); // all-time, will be filtered for period below
-    let workoutKcal=0;
-    if(homeView==="today"){
-      // Count workouts completed today from activityLog if available, else rough estimate
-      const todayMins=filteredLog.filter(a=>a.type==="workout").reduce((sum,a)=>sum+Number(a.value||0),0);
-      workoutKcal=Math.round(todayMins*8);
-    }else{
-      const periodMins=filteredLog.filter(a=>a.type==="workout").reduce((sum,a)=>sum+Number(a.value||0),0);
-      workoutKcal=Math.round(periodMins*8);
-    }
-    const workoutKcalGoal=homeView==="today"?300:homeView==="week"?1500:6000;
-    
-    const stepsGoal=homeView==="today"?10000:homeView==="week"?70000:300000;
-    const runGoal=homeView==="today"?5:homeView==="week"?25:100;
-    
-    return <div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1}}>
+    const todayStr=new Date().toDateString();
+    // Week ring: Monday..Sunday, lit if a workout was completed that day
+    const wd=(new Date().getDay()+6)%7;
+    const monday=new Date();monday.setHours(0,0,0,0);monday.setDate(monday.getDate()-wd);
+    const doneDays=[0,1,2,3,4,5,6].map(i=>{const d=new Date(monday);d.setDate(d.getDate()+i);const ds=d.toDateString();return log.some(a=>a.type==="workout"&&new Date(a.date).toDateString()===ds)||(ds===todayStr&&u.lastActiveDate&&new Date(u.lastActiveDate).toDateString()===todayStr)});
+    const doneToday=doneDays[wd];
+    const ARCS=["M127.2 30.5 A88 88 0 0 1 180.7 56.2","M192.2 70.6 A88 88 0 0 1 205.4 128.5","M201.3 146.4 A88 88 0 0 1 164.3 192.9","M147.7 200.8 A88 88 0 0 1 88.3 200.8","M71.7 192.9 A88 88 0 0 1 34.7 146.4","M30.6 128.5 A88 88 0 0 1 43.8 70.6","M55.3 56.2 A88 88 0 0 1 108.8 30.5"];
+    const LBL=[[165.7,18.9],[225.2,93.5],[204,186.6],[118,228],[32,186.6],[10.8,93.5],[70.3,18.9]];
+    const DL=["M","T","W","T","F","S","S"];
+    const DN=["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"];
+    const segColor=i=>doneDays[i]?"#FF6B35":i===wd?"#FFB84D":i<wd?"#3A3542":"rgba(255,255,255,0.1)";
+    const ringLabel="This week: "+DN.map((d,i)=>d+(doneDays[i]?" done":i===wd?" is today":i<wd?" missed":" ahead")).join(", ");
+    // Today's mission: one workout at the user's level, changes daily
+    const lvlList=WORKOUTS_DB.filter(w=>w.difficulty===(u.level||"beginner"));
+    const pool=lvlList.length?lvlList:WORKOUTS_DB;
+    const dayNum=Math.floor((Date.now()-new Date().getTimezoneOffset()*60000)/86400000);
+    const mission=pool[dayNum%pool.length];
+    // Level from XP (500 XP per level)
+    const lvl=Math.floor((u.xp||0)/500)+1;
+    // Today's vitals
+    const todayMins=log.filter(a=>a.type==="workout"&&new Date(a.date).toDateString()===todayStr).reduce((s,a)=>s+Number(a.value||0),0);
+    const burn=Math.round(todayMins*8);
+    const steps=u.steps||0;
+    const sleep=u.sleepHours||0;
+    const C=88;
+    const ring=(pct,color)=><svg viewBox="0 0 34 34" width="30" height="30" aria-hidden="true"><circle cx="17" cy="17" r="14" style={{fill:"none",stroke:"rgba(255,255,255,0.1)",strokeWidth:4}}/><circle cx="17" cy="17" r="14" transform="rotate(-90 17 17)" style={{fill:"none",stroke:color,strokeWidth:4,strokeLinecap:"round",strokeDasharray:`${Math.max(0.01,Math.min(pct,1))*C} ${C}`}}/></svg>;
+    const vit=[
+      {v:steps.toLocaleString(),l:"steps",p:steps/10000,c:"#FF6B35",go:()=>{setAt("walk");setTab("activity")}},
+      {v:burn+" kcal",l:"workout burn",p:burn/300,c:"#FFB84D",go:()=>{const m=document.getElementById("fs-mission");if(m)m.scrollIntoView({behavior:"smooth",block:"center"})}},
+      {v:sleep.toFixed(1)+" h",l:"sleep",p:sleep/8,c:"#8CC8FF",go:()=>{setAt("sleep");setTab("activity")}},
+      {v:Math.round(tc).toLocaleString()+" kcal",l:"eaten",p:tc/2000,c:"#F5A3C7",go:()=>setTab("food")},
+    ];
+    const msg=doneToday?"Today is lit. See you tomorrow.":u.streak>0?`Finish today's workout to keep your ${u.streak}-day streak`:"Finish one workout to light a new streak";
+    const SURF={background:"#16141B",border:"1px solid rgba(255,255,255,0.08)"};
+
+    return <div className="screen-wrap" style={{padding:"0 20px",position:"relative",zIndex:1}}>
       {/* Header */}
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:20}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8,minHeight:48}}>
         <div>
-          <p style={{fontSize:13,color:"#9a9aa2",marginBottom:2}}>{gr}</p>
-          <h1 style={{fontSize:24,fontWeight:800,color:"#fff"}}>{u.name} {"\u270C\uFE0F"}</h1>
+          <p style={{fontSize:13,color:"#B4AEB8"}}>{gr}</p>
+          <h1 style={{fontSize:22,fontWeight:700,color:"#F5F2EE"}}>{u.name}</h1>
         </div>
-        <div style={{display:"flex",gap:6}}>
-          <div style={SP}><span style={{fontSize:14}}>{"\u{1F525}"}</span><span style={{fontSize:14,fontWeight:700,color:"#FF6B35"}}>{u.streak}</span></div>
-          <div style={SP}><span style={{fontSize:14}}>{"\u26A1"}</span><span style={{fontSize:14,fontWeight:700,color:"#E94560"}}>{u.xp.toLocaleString()}</span></div>
-        </div>
+        <button onClick={()=>setTab("stats")} aria-label={`Level ${lvl}, ${(u.xp||0).toLocaleString()} XP`} style={{...SURF,display:"flex",alignItems:"center",gap:6,height:44,padding:"0 14px",borderRadius:22,color:"#F5F2EE",cursor:"pointer"}}>
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" style={{fill:"#FFB84D"}}><path d="M13 2L5 14h6l-1 8 8-12h-6z"/></svg>
+          <span style={{fontSize:13,fontWeight:600}}>Level {lvl}</span>
+          <span style={{fontSize:12,color:"#B4AEB8"}}>{(u.xp||0).toLocaleString()} XP</span>
+        </button>
       </div>
 
-      {/* Trial Status Banner (Home page) */}
-      {proStatus.tier==="trial"&&trialDaysLeft<=3&&<button onClick={()=>setTab("pro")} style={{width:"100%",background:"linear-gradient(135deg,#667eea,#764ba2)",border:"none",borderRadius:12,padding:"10px 14px",marginBottom:12,cursor:"pointer",textAlign:"left",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-        <div><p style={{fontSize:12,color:"#fff",fontWeight:700}}>{"\u23F3"} Pro trial: {trialDaysLeft} day{trialDaysLeft!==1?"s":""} left</p><p style={{fontSize:10,color:"#ffffffcc",marginTop:2}}>Subscribe to keep AI features</p></div>
-        <span style={{fontSize:18,color:"#fff"}}>{"\u2192"}</span>
+      {/* Trial status */}
+      {proStatus.tier==="trial"&&trialDaysLeft<=3&&<button onClick={()=>setTab("pro")} style={{...SURF,width:"100%",borderRadius:16,padding:"12px 14px",marginBottom:8,cursor:"pointer",textAlign:"left",display:"flex",justifyContent:"space-between",alignItems:"center",color:"#F5F2EE"}}>
+        <span style={{fontSize:13,fontWeight:600}}>Pro trial: {trialDaysLeft} day{trialDaysLeft!==1?"s":""} left</span>
+        <span style={{fontSize:12,fontWeight:700,color:"#FFB84D"}}>Keep Pro</span>
       </button>}
-      {proStatus.tier==="expired"&&<button onClick={()=>setTab("pro")} style={{width:"100%",background:"linear-gradient(135deg,#FF6B35,#E94560)",border:"none",borderRadius:12,padding:"10px 14px",marginBottom:12,cursor:"pointer",textAlign:"left",display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-        <div><p style={{fontSize:12,color:"#fff",fontWeight:700}}>{"\u{1F512}"} Trial Expired</p><p style={{fontSize:10,color:"#ffffffcc",marginTop:2}}>Subscribe to unlock AI features</p></div>
-        <span style={{fontSize:18,color:"#fff"}}>{"\u2192"}</span>
+      {proStatus.tier==="expired"&&<button onClick={()=>setTab("pro")} style={{...SURF,width:"100%",borderRadius:16,padding:"12px 14px",marginBottom:8,cursor:"pointer",textAlign:"left",display:"flex",justifyContent:"space-between",alignItems:"center",color:"#F5F2EE"}}>
+        <span style={{fontSize:13,fontWeight:600}}>Trial ended. AI features are locked</span>
+        <span style={{fontSize:12,fontWeight:700,color:"#FFB84D"}}>Unlock</span>
       </button>}
 
-      {/* General Motivational Quote — rotates daily */}
-      <div style={{background:"linear-gradient(135deg,#1A1A2E,#16213E)",borderRadius:16,padding:16,marginBottom:16,border:"1px solid #ffffff08"}}>
-        <p style={{fontSize:14,color:"#eaeaea",lineHeight:1.6,fontStyle:"italic"}}>{MOTIV.default[new Date().getDate()%MOTIV.default.length]}</p>
-      </div>
-
-      {/* Streak Card */}
-      <div style={{background:"linear-gradient(135deg,#FF6B35,#E94560)",borderRadius:20,padding:20,marginBottom:16,position:"relative",overflow:"hidden"}}>
-        <div style={{position:"absolute",top:-30,right:-30,fontSize:120,opacity:.1}}>{"\u{1F525}"}</div>
-        <p style={{fontSize:11,color:"#ffffffcc",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>Current Streak</p>
-        <div style={{display:"flex",alignItems:"baseline",gap:6}}>
-          <span style={{fontSize:46,fontWeight:900,color:"#fff"}}>{u.streak}</span>
-          <span style={{fontSize:16,color:"#ffffffcc"}}>days</span>
-        </div>
-        <div style={{display:"flex",gap:14,marginTop:10}}>
-          <div><span style={{fontSize:11,color:"#ffffffcc"}}>Longest</span><p style={{fontSize:15,fontWeight:700,color:"#fff"}}>{u.longestStreak}d</p></div>
-          <div><span style={{fontSize:11,color:"#ffffffcc"}}>Freeze</span><p style={{fontSize:15,fontWeight:700,color:"#fff"}}>{u.freezeTokens}{"\u{1F9CA}"}</p></div>
-          <div><span style={{fontSize:11,color:"#ffffffcc"}}>Multiplier</span><p style={{fontSize:15,fontWeight:700,color:"#fff"}}>{u.streak>=30?"2x":u.streak>=7?"1.5x":"1x"}</p></div>
+      {/* Streak flame + week ring */}
+      <div style={{position:"relative",width:236,height:236,margin:"4px auto 0"}}>
+        <div aria-hidden="true" style={{position:"absolute",top:-60,left:-60,width:356,height:356,background:"radial-gradient(circle, rgba(255,107,53,0.18) 0%, rgba(255,107,53,0) 62%)",pointerEvents:"none"}}/>
+        <svg viewBox="0 0 236 236" width="236" height="236" role="img" aria-label={ringLabel} style={{position:"absolute",top:0,left:0}}>
+          {ARCS.map((d,i)=><path key={i} d={d} className={i===wd&&!doneDays[i]?"fs-anim":""} style={{fill:"none",stroke:segColor(i),strokeWidth:12,strokeLinecap:"round",animation:i===wd&&!doneDays[i]?"ember 2.2s ease-in-out infinite":"none"}}/>)}
+          {LBL.map(([x,y],i)=><text key={i} x={x} y={y} style={{fontSize:11,fontWeight:i===wd?700:600,fill:i===wd?"#FFB84D":i>wd?"#8F8894":"#F5F2EE",textAnchor:"middle",dominantBaseline:"central"}}>{DL[i]}</text>)}
+        </svg>
+        <div style={{position:"absolute",top:0,left:0,width:236,height:236,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:2}}>
+          <svg viewBox="0 0 24 24" width="40" height="40" aria-hidden="true" className="fs-anim" style={{animation:u.streak>0||doneToday?"flick 1.8s ease-in-out infinite":"none",transformOrigin:"50% 90%",opacity:u.streak>0||doneToday?1:0.45}}>
+            <path d="M12 2C12 6 17.5 8.5 17.5 14A5.5 6 0 0 1 6.5 14C6.5 11.5 7.6 9.8 9 8.6C9.1 10.6 9.9 11.8 11 12.2C11.2 8.8 10 5.5 12 2Z" style={{fill:"#FF6B35"}}/>
+            <path d="M12 12.5C12 14.2 14.2 15 14.2 17A2.2 2.6 0 0 1 9.8 17C9.8 15.6 10.8 14.4 12 12.5Z" style={{fill:"#FFB84D"}}/>
+          </svg>
+          <span style={{fontSize:68,lineHeight:"68px",fontWeight:800,letterSpacing:-2,color:"#F5F2EE"}}>{u.streak}</span>
+          <span style={{fontSize:12,fontWeight:600,letterSpacing:2,color:"#B4AEB8"}}>DAY STREAK</span>
         </div>
       </div>
+      <p style={{textAlign:"center",fontSize:14,lineHeight:"20px",color:"#B4AEB8",margin:"8px 0 14px"}}>{msg}</p>
 
-      {/* TIME PERIOD TABS */}
-      <div style={{display:"flex",gap:6,marginBottom:12,background:"#12121A",padding:4,borderRadius:12,border:"1px solid #ffffff08"}}>
-        {[["today","Today"],["week","This Week"],["month","This Month"]].map(([id,label])=>
-          <button key={id} onClick={()=>setHomeView(id)} style={{flex:1,background:homeView===id?"linear-gradient(135deg,#FF6B35,#E94560)":"transparent",border:"none",borderRadius:8,padding:"8px 4px",color:homeView===id?"#fff":"#b0b0b8",fontSize:12,fontWeight:700,cursor:"pointer",transition:"all .2s"}}>{label}</button>
-        )}
-      </div>
-
-      {/* STATS GRID — adapts to selected period */}
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8,marginBottom:14}}>
-        {/* Steps */}
-        <button onClick={()=>setTab("activity")} style={{...MC,padding:"14px 12px",alignItems:"flex-start",textAlign:"left"}}>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"100%",marginBottom:4}}>
-            <span style={{fontSize:18}}>{"\u{1F6B6}"}</span>
-            <span style={{fontSize:9,color:"#b0b0b8",textTransform:"uppercase",fontWeight:600}}>{homeView}</span>
+      {/* Today's mission */}
+      {mission&&<div id="fs-mission" style={{...SURF,borderRadius:24,padding:18,display:"flex",flexDirection:"column",gap:14,marginBottom:12}}>
+        <div style={{display:"flex",flexDirection:"column",gap:4}}>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+            <span style={{fontSize:11,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8"}}>{doneToday?"DONE TODAY · GO AGAIN?":"TODAY'S MISSION"}</span>
+            <span style={{fontSize:12,fontWeight:700,color:"#FFB84D"}}>+{mission.xp} XP</span>
           </div>
-          <span style={{fontSize:22,fontWeight:800,color:"#38ef7d"}}>{Math.round(periodSteps).toLocaleString()}</span>
-          <span style={{fontSize:10,color:"#b0b0b8",marginTop:2}}>steps · goal {(stepsGoal/1000)}K</span>
-          <div style={{width:"100%",height:4,background:"#1A1A2E",borderRadius:2,marginTop:6}}>
-            <div style={{width:`${Math.min((periodSteps/stepsGoal)*100,100)}%`,height:"100%",background:"#38ef7d",borderRadius:2}}/>
-          </div>
+          <h2 style={{fontSize:22,lineHeight:"28px",fontWeight:700,color:"#F5F2EE"}}>{mission.name}</h2>
+          <p style={{fontSize:13,lineHeight:"18px",color:"#B4AEB8"}}>{mission.duration} min · {mission.exercises.length} exercises · no equipment</p>
+        </div>
+        <button onClick={()=>{setWa(mission);setEi(0);setTab("wo")}} style={{height:52,borderRadius:16,background:"#FF6B35",border:"none",color:"#1B0D06",display:"flex",alignItems:"center",justifyContent:"center",gap:8,fontSize:16,fontWeight:700,cursor:"pointer"}}>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style={{fill:"#1B0D06"}}><path d="M8 5l11 7-11 7z"/></svg>
+          <span>Start workout</span>
         </button>
-        {/* Run */}
-        <button onClick={()=>{setTab("activity");setAt("run")}} style={{...MC,padding:"14px 12px",alignItems:"flex-start",textAlign:"left"}}>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"100%",marginBottom:4}}>
-            <span style={{fontSize:18}}>{"\u{1F3C3}"}</span>
-            <span style={{fontSize:9,color:"#b0b0b8",textTransform:"uppercase",fontWeight:600}}>{homeView}</span>
-          </div>
-          <span style={{fontSize:22,fontWeight:800,color:"#FF6B35"}}>{periodRun.toFixed(1)}</span>
-          <span style={{fontSize:10,color:"#b0b0b8",marginTop:2}}>km · goal {runGoal}km</span>
-          <div style={{width:"100%",height:4,background:"#1A1A2E",borderRadius:2,marginTop:6}}>
-            <div style={{width:`${Math.min((periodRun/runGoal)*100,100)}%`,height:"100%",background:"#FF6B35",borderRadius:2}}/>
-          </div>
-        </button>
-        {/* Sleep */}
-        <button onClick={()=>{setTab("activity");setAt("sleep")}} style={{...MC,padding:"14px 12px",alignItems:"flex-start",textAlign:"left"}}>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"100%",marginBottom:4}}>
-            <span style={{fontSize:18}}>{"\u{1F634}"}</span>
-            <span style={{fontSize:9,color:"#b0b0b8",textTransform:"uppercase",fontWeight:600}}>{homeView==="today"?"last":"avg"}</span>
-          </div>
-          <span style={{fontSize:22,fontWeight:800,color:"#667eea"}}>{periodSleep.toFixed(1)}h</span>
-          <span style={{fontSize:10,color:"#b0b0b8",marginTop:2}}>sleep · goal 8h</span>
-          <div style={{width:"100%",height:4,background:"#1A1A2E",borderRadius:2,marginTop:6}}>
-            <div style={{width:`${Math.min((periodSleep/8)*100,100)}%`,height:"100%",background:"#667eea",borderRadius:2}}/>
-          </div>
-        </button>
-        {/* Calories */}
-        <button onClick={()=>setTab("food")} style={{...MC,padding:"14px 12px",alignItems:"flex-start",textAlign:"left"}}>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",width:"100%",marginBottom:4}}>
-            <span style={{fontSize:18}}>{"\u{1F37D}\uFE0F"}</span>
-            <span style={{fontSize:9,color:"#b0b0b8",textTransform:"uppercase",fontWeight:600}}>{homeView}</span>
-          </div>
-          <span style={{fontSize:22,fontWeight:800,color:"#f093fb"}}>{Math.round(periodCals).toLocaleString()}</span>
-          <span style={{fontSize:10,color:"#b0b0b8",marginTop:2}}>kcal eaten</span>
-          <div style={{width:"100%",height:4,background:"#1A1A2E",borderRadius:2,marginTop:6}}>
-            <div style={{width:`${Math.min((periodCals/(2000*(homeView==="today"?1:homeView==="week"?7:30)))*100,100)}%`,height:"100%",background:"#f093fb",borderRadius:2}}/>
-          </div>
-        </button>
-      </div>
-
-      {/* Workout Kcal Burnt — compact row */}
-      <div onClick={()=>setTab("home")} style={{background:"linear-gradient(135deg,#12121A,#1A1A2E)",borderRadius:12,padding:"10px 14px",marginBottom:14,border:"1px solid #FF6B3520",display:"flex",alignItems:"center",gap:10}}>
-        <div style={{width:36,height:36,borderRadius:10,background:"#FF6B3515",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
-          <span style={{fontSize:18}}>{"\u{1F525}"}</span>
-        </div>
-        <div style={{flex:1,minWidth:0}}>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:3}}>
-            <span style={{fontSize:11,color:"#b0b0b8",fontWeight:600,textTransform:"uppercase",letterSpacing:.5}}>Workout Burn</span>
-            <span style={{fontSize:16,fontWeight:800,color:"#FF6B35"}}>{workoutKcal}<span style={{fontSize:10,fontWeight:600,color:"#b0b0b8",marginLeft:3}}>kcal</span></span>
-          </div>
-          <div style={{width:"100%",height:4,background:"#1A1A2E",borderRadius:2,overflow:"hidden"}}>
-            <div style={{width:`${Math.min((workoutKcal/workoutKcalGoal)*100,100)}%`,height:"100%",background:"linear-gradient(90deg,#FF6B35,#E94560)",borderRadius:2,transition:"width .3s"}}/>
-          </div>
-          <p style={{fontSize:10,color:"#9a9aa2",marginTop:3}}>Goal: {workoutKcalGoal} kcal · Net: {workoutKcal-Math.round(periodCals)} kcal</p>
-        </div>
-      </div>
-
-      {/* Daily Sport Motivation */}
-      <div style={{background:"linear-gradient(135deg,#1A1A2E,#16213E)",borderRadius:14,padding:14,marginBottom:14,border:"1px solid #ffffff08"}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
-          <span style={{fontSize:10,color:"#667eea",fontWeight:700,textTransform:"uppercase",letterSpacing:1}}>Daily {u.sport==="cricket"?"Cricket":u.sport==="football"?"Football":u.sport==="tennis"?"Tennis":u.sport==="athletics"?"Athletics":"Fitness"} Motivation</span>
-          <span style={{fontSize:10,color:"#9a9aa2"}}>Day {new Date().getDate()}</span>
-        </div>
-        <p style={{fontSize:13,color:"#eaeaea",lineHeight:1.6}}>{q}</p>
-      </div>
-
-      {/* Fitness Age CTA */}
-      {u.fitnessAge===0?
-        <button onClick={()=>{setFts(1);setFtd({});setTab("ft")}} style={{width:"100%",background:"linear-gradient(135deg,#667eea,#764ba2)",border:"none",borderRadius:16,padding:16,textAlign:"left",cursor:"pointer",marginBottom:18}}>
-          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-            <div>
-              <p style={{fontSize:10,color:"#ffffffcc",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5}}>Viral Challenge</p>
-              <p style={{fontSize:17,fontWeight:800,color:"#fff",marginTop:4}}>Check Your Fitness Age {"\u{1F9EC}"}</p>
-              <p style={{fontSize:12,color:"#ffffffcc",marginTop:2}}>60s test · Share with friends</p>
-            </div>
-            <span style={{fontSize:28}}>{"\u2192"}</span>
-          </div>
-        </button>
-      :<div style={{background:"#1A1A2E",borderRadius:14,padding:14,marginBottom:18,border:"1px solid #ffffff08"}}>
-        <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
-          <div>
-            <p style={{fontSize:11,color:"#b0b0b8",textTransform:"uppercase",letterSpacing:1}}>Fitness Age</p>
-            <div style={{display:"flex",alignItems:"baseline",gap:6,marginTop:2}}>
-              <span style={{fontSize:30,fontWeight:900,color:u.fitnessAge<u.realAge?"#38ef7d":"#E94560"}}>{u.fitnessAge}</span>
-              <span style={{fontSize:13,color:"#b0b0b8"}}>vs {u.realAge}</span>
-            </div>
-          </div>
-          <button onClick={()=>{setFts(1);setFtd({});setTab("ft")}} style={{background:"#ffffff10",border:"1px solid #ffffff15",borderRadius:10,padding:"6px 12px",color:"#eaeaea",fontSize:12,cursor:"pointer"}}>Retake →</button>
-        </div>
       </div>}
 
-      {/* Recommended Workouts */}
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
-        <h2 style={{fontSize:17,fontWeight:700,color:"#fff"}}>Recommended for You</h2>
-        <span style={{fontSize:11,color:"#b0b0b8"}}>{rec.length} workouts</span>
+      {/* Vitals */}
+      <div style={{display:"grid",gridTemplateColumns:"repeat(2, minmax(0, 1fr))",gap:10,marginBottom:12}}>
+        {vit.map((x,i)=><button key={i} onClick={x.go} style={{...SURF,borderRadius:18,padding:"12px 14px",display:"flex",alignItems:"center",gap:12,cursor:"pointer",textAlign:"left",color:"#F5F2EE",minHeight:64}}>
+          {ring(x.p,x.c)}
+          <span style={{display:"flex",flexDirection:"column",gap:1,minWidth:0}}>
+            <span style={{fontSize:17,lineHeight:"20px",fontWeight:700}}>{x.v}</span>
+            <span style={{fontSize:11,lineHeight:"14px",color:"#B4AEB8"}}>{x.l}</span>
+          </span>
+        </button>)}
       </div>
-      {rec.map(w=>
-        <button key={w.id} onClick={()=>{setWa(w);setEi(0);setTab("wo")}} style={WR}>
-          <div style={{flex:1,minWidth:0}}>
-            <p style={{fontSize:14,fontWeight:700,color:"#fff"}}>{w.name}</p>
-            <p style={{fontSize:11,color:"#b0b0b8",marginTop:2}}>{w.duration}m · {w.difficulty} · +{w.xp}XP</p>
-          </div>
-          <div style={{background:"linear-gradient(135deg,#FF6B35,#E94560)",borderRadius:10,padding:"7px 14px",flexShrink:0}}>
-            <span style={{color:"#fff",fontSize:12,fontWeight:700}}>Start</span>
-          </div>
+
+      {/* Streak freeze */}
+      <div style={{display:"flex",alignItems:"center",gap:12,padding:"6px 4px",marginBottom:14,minHeight:48}}>
+        <div style={{width:36,height:36,borderRadius:18,background:"rgba(140,200,255,0.12)",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style={{fill:"none",stroke:"#8CC8FF",strokeWidth:1.8,strokeLinecap:"round"}}><path d="M12 3v18M4.2 7.5l15.6 9M19.8 7.5l-15.6 9"/></svg>
+        </div>
+        <div style={{display:"flex",flexDirection:"column"}}>
+          <span style={{fontSize:14,lineHeight:"18px",fontWeight:600,color:"#F5F2EE"}}>{u.freezeTokens>0?`${u.freezeTokens} streak freeze${u.freezeTokens>1?"s":""} ready`:"No streak freeze left"}</span>
+          <span style={{fontSize:12,lineHeight:"16px",color:"#B4AEB8"}}>{u.freezeTokens>0?"Covers one missed day automatically":"Longest streak so far: "+(u.longestStreak||0)+" days"}</span>
+        </div>
+      </div>
+
+      {/* Daily motivation */}
+      <div style={{...SURF,borderRadius:18,padding:16,marginBottom:14}}>
+        <p style={{fontSize:11,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8",marginBottom:6}}>DAILY MOTIVATION</p>
+        <p style={{fontSize:14,color:"#F5F2EE",lineHeight:1.55}}>{q}</p>
+      </div>
+
+      {/* Fitness Age */}
+      {u.fitnessAge===0?
+        <button onClick={()=>{setFts(1);setFtd({});setTab("ft")}} style={{...SURF,width:"100%",borderRadius:18,padding:16,textAlign:"left",cursor:"pointer",marginBottom:20,display:"flex",justifyContent:"space-between",alignItems:"center",color:"#F5F2EE"}}>
+          <span style={{display:"flex",flexDirection:"column",gap:2}}>
+            <span style={{fontSize:16,fontWeight:700}}>Check your Fitness Age</span>
+            <span style={{fontSize:12,color:"#B4AEB8"}}>60-second test · share with friends</span>
+          </span>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style={{fill:"none",stroke:"#FFB84D",strokeWidth:2,strokeLinecap:"round",strokeLinejoin:"round"}}><path d="M9 5l7 7-7 7"/></svg>
         </button>
-      )}
-      
-      {/* All Workouts — Categorized */}
-      <div style={{marginBottom:10,marginTop:20}}>
-        <h2 style={{fontSize:17,fontWeight:700,color:"#fff"}}>All Workouts</h2>
-      </div>
-      <div style={{display:"flex",gap:6,marginBottom:12,background:"#12121A",padding:4,borderRadius:12,border:"1px solid #ffffff08"}}>
+      :<div style={{...SURF,borderRadius:18,padding:16,marginBottom:20,display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+          <div>
+            <p style={{fontSize:11,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8"}}>FITNESS AGE</p>
+            <div style={{display:"flex",alignItems:"baseline",gap:6,marginTop:2}}>
+              <span style={{fontSize:30,fontWeight:800,color:u.fitnessAge<u.realAge?"#7CE0A3":"#FF8A7A"}}>{u.fitnessAge}</span>
+              <span style={{fontSize:13,color:"#B4AEB8"}}>vs {u.realAge}</span>
+            </div>
+          </div>
+          <button onClick={()=>{setFts(1);setFtd({});setTab("ft")}} style={{background:"rgba(255,255,255,0.06)",border:"1px solid rgba(255,255,255,0.1)",borderRadius:12,minHeight:44,padding:"0 14px",color:"#F5F2EE",fontSize:13,fontWeight:600,cursor:"pointer"}}>Retake</button>
+        </div>}
+
+      {/* All workouts */}
+      <h2 style={{fontSize:17,fontWeight:700,color:"#F5F2EE",marginBottom:10}}>All workouts</h2>
+      <div style={{display:"flex",gap:6,marginBottom:12,background:"#16141B",padding:4,borderRadius:14,border:"1px solid rgba(255,255,255,0.08)"}}>
         {[["beginner","Beginner"],["intermediate","Intermediate"],["advanced","Advanced"]].map(([id,label])=>
-          <button key={id} onClick={()=>setWFilter(id)} style={{flex:1,background:wFilter===id?(id==="beginner"?"#38ef7d":id==="intermediate"?"linear-gradient(135deg,#FF6B35,#E94560)":"linear-gradient(135deg,#E94560,#764ba2)"):"transparent",border:"none",borderRadius:8,padding:"8px 2px",color:wFilter===id?(id==="beginner"?"#0A0A0F":"#fff"):"#b0b0b8",fontSize:11,fontWeight:700,cursor:"pointer"}}>{label}</button>
+          <button key={id} onClick={()=>setWFilter(id)} style={{flex:1,minHeight:40,background:wFilter===id?"#FF6B35":"transparent",border:"none",borderRadius:10,color:wFilter===id?"#1B0D06":"#B4AEB8",fontSize:12,fontWeight:700,cursor:"pointer"}}>{label}</button>
         )}
       </div>
-      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(2, minmax(0, 1fr))",gap:10}}>
         {WORKOUTS_DB.filter(w=>w.difficulty===wFilter).map(w=>
-          <button key={w.id} onClick={()=>{setWa(w);setEi(0);setTab("wo")}} style={{...WC,padding:14}}>
-            <div style={{fontSize:24,marginBottom:6}}>{w.type==="hiit"?"\u{1F525}":w.type==="strength"?"\u{1F4AA}":"\u{1F9D8}"}</div>
-            <p style={{fontSize:13,fontWeight:700,color:"#fff",lineHeight:1.3}}>{w.name}</p>
-            <p style={{fontSize:11,color:"#b0b0b8",marginTop:3}}>{w.duration}m · +{w.xp}XP</p>
-            <div style={{display:"flex",gap:4,marginTop:6}}>
-              <span style={{fontSize:9,background:w.difficulty==="beginner"?"#38ef7d20":w.difficulty==="intermediate"?"#FF6B3520":"#E9456020",color:w.difficulty==="beginner"?"#38ef7d":w.difficulty==="intermediate"?"#FF6B35":"#E94560",padding:"2px 6px",borderRadius:6,fontWeight:600}}>{w.difficulty}</span>
-            </div>
+          <button key={w.id} onClick={()=>{setWa(w);setEi(0);setTab("wo")}} style={{...SURF,borderRadius:18,padding:14,textAlign:"left",cursor:"pointer",color:"#F5F2EE",display:"flex",flexDirection:"column",gap:6}}>
+            <span style={{fontSize:11,fontWeight:600,letterSpacing:1,color:w.type==="hiit"?"#FF8A5C":w.type==="strength"?"#FFB84D":"#8CC8FF"}}>{w.type==="hiit"?"HIIT":w.type==="strength"?"STRENGTH":"FLEXIBILITY"}</span>
+            <span style={{fontSize:14,fontWeight:700,lineHeight:1.3}}>{w.name}</span>
+            <span style={{fontSize:12,color:"#B4AEB8"}}>{w.duration} min · +{w.xp} XP</span>
           </button>
         )}
       </div>
@@ -2449,7 +2381,14 @@ export default function App(){
     {pop.type==="proError"&&<><div style={{fontSize:48}}>{"\u26A0\uFE0F"}</div><h2 style={{fontSize:18,fontWeight:800,color:"#fff",margin:"10px 0"}}>{pop.title||"Payment Issue"}</h2><p style={{fontSize:13,color:"#b0b0b8",marginBottom:14,lineHeight:1.5}}>{pop.msg}</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%"}}>OK</button></>}
   </div></div>};
 
-  const Nav=()=>{if(["wo","ft","food","activity","pro"].includes(tab))return null;return <div className="nav-safe" style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:430,background:"#0A0A0Fee",backdropFilter:"blur(16px)",WebkitBackdropFilter:"blur(16px)",borderTop:"1px solid #ffffff0a",display:"flex",justifyContent:"space-around",padding:"8px 0 10px",zIndex:50}}>{[{id:"home",i:"\u{1F3E0}",l:"Home"},{id:"explore",i:"\u{1F3AC}",l:"Explore"},{id:"pro",i:"\u{1F451}",l:"Pro AI"},{id:"challenges",i:"\u{1F3C6}",l:"Compete"},{id:"stats",i:"\u{1F4CA}",l:"Profile"}].map(t=><button key={t.id} onClick={()=>setTab(t.id)} style={{background:"none",border:"none",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",gap:2,padding:"6px 10px",minHeight:48,minWidth:48}}><span style={{fontSize:22,filter:tab===t.id?"none":"grayscale(1)",opacity:tab===t.id?1:.55,transition:"all .2s"}}>{t.i}</span><span style={{fontSize:10,fontWeight:700,color:tab===t.id?"#FF6B35":"#9a9aa2",letterSpacing:.2}}>{t.l}</span></button>)}</div>};
+  const NAV_ICONS={
+    home:<path d="M3 11l9-7 9 7v8a2 2 0 0 1-2 2h-4v-6H9v6H5a2 2 0 0 1-2-2z"/>,
+    explore:<><circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/></>,
+    pro:<><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16v4M17 18h4"/></>,
+    challenges:<><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M9 20h6"/></>,
+    stats:<><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></>,
+  };
+  const Nav=()=>{if(["wo","ft","food","activity","pro"].includes(tab))return null;return <nav aria-label="Main" className="nav-safe" style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:430,background:"rgba(11,10,14,0.94)",backdropFilter:"blur(16px)",WebkitBackdropFilter:"blur(16px)",borderTop:"1px solid rgba(255,255,255,0.08)",display:"grid",gridTemplateColumns:"repeat(5, minmax(0, 1fr))",padding:"8px 8px 10px",zIndex:50}}>{[{id:"home",l:"Home"},{id:"explore",l:"Explore"},{id:"pro",l:"Pro AI"},{id:"challenges",l:"Compete"},{id:"stats",l:"Profile"}].map(t=><button key={t.id} onClick={()=>setTab(t.id)} aria-current={tab===t.id?"page":undefined} style={{background:"none",border:"none",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:4,minHeight:48,color:tab===t.id?"#FF6B35":"#8F8894"}}><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" style={{fill:"none",stroke:"currentColor",strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"}}>{NAV_ICONS[t.id]}</svg><span style={{fontSize:11,fontWeight:600}}>{t.l}</span></button>)}</nav>};
 
   // Swipe-right gesture for back navigation
   const handleTouchStart=(e)=>{const t=e.touches[0];touchStartRef.current={x:t.clientX,y:t.clientY,time:Date.now()}};
@@ -2469,7 +2408,7 @@ export default function App(){
     touchStartRef.current={x:0,y:0,time:0};
   };
 
-  return <div style={AS} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}><style>{`@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap');*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;font-family:'Outfit',sans-serif}html,body{background:#0A0A0F;overflow-x:hidden;min-height:100vh;min-height:100dvh}input:focus{outline:none}button:active{transform:scale(.97);transition:transform .1s}button{font-family:inherit}@keyframes xpFloat{0%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-120%) scale(1.3)}}@keyframes slideIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:translateX(0)}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes scanLine{0%{top:15%;opacity:0}50%{opacity:1}100%{top:85%;opacity:0}}@keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}.screen-wrap{padding-top:calc(8px + env(safe-area-inset-top))!important;padding-bottom:calc(100px + env(safe-area-inset-bottom))!important}.nav-safe{padding-bottom:calc(10px + env(safe-area-inset-bottom))!important}::-webkit-scrollbar{display:none}`}</style>
+  return <div style={AS} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}><style>{`@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap');*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;font-family:'Outfit',sans-serif}html,body{background:#0A0A0F;overflow-x:hidden;min-height:100vh;min-height:100dvh}input:focus{outline:none}button:active{transform:scale(.97);transition:transform .1s}button{font-family:inherit}@keyframes xpFloat{0%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-120%) scale(1.3)}}@keyframes slideIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:translateX(0)}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes scanLine{0%{top:15%;opacity:0}50%{opacity:1}100%{top:85%;opacity:0}}@keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}@keyframes flick{0%,100%{transform:scale(1) rotate(-2deg)}50%{transform:scale(1.05,1.1) rotate(2deg)}}@keyframes ember{0%,100%{opacity:.3}50%{opacity:1}}@media (prefers-reduced-motion: reduce){.fs-anim{animation:none!important}}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}.screen-wrap{padding-top:calc(8px + env(safe-area-inset-top))!important;padding-bottom:calc(100px + env(safe-area-inset-bottom))!important}.nav-safe{padding-bottom:calc(10px + env(safe-area-inset-bottom))!important}::-webkit-scrollbar{display:none}`}</style>
     <div style={G1}/><div style={G2}/>
     {tab==="home"&&Home()}{tab==="explore"&&Explore()}{tab==="challenges"&&Challenges()}{tab==="stats"&&Stats()}{tab==="wo"&&Workout()}{tab==="ft"&&FTest()}{tab==="food"&&Food()}{tab==="activity"&&Activity()}{tab==="pro"&&Pro()}
     {Paywall()}
