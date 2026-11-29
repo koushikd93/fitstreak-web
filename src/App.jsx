@@ -778,7 +778,7 @@ export default function App(){
 
   // ── GPS run tracker — uses ref so distance stays accurate ──
   const startRun=()=>{
-    if(hasBgRun()){setRunStarting(true);nativeSend({type:"runStart",mode:"run"});return}
+    if(hasBgRun()){let ok=false;try{ok=localStorage.getItem("fs-bgloc-ok")==="1"}catch{}if(!ok){setLocDisc(true);return}setRunStarting(true);nativeSend({type:"runStart",mode:"run"});return}
     if(!navigator.geolocation){alert("GPS not available.");return}
     setRunActive(true);setRunDist(0);setRunTime(0);
     runDistRef.current=0;lastPosRef.current=null;
@@ -824,6 +824,8 @@ export default function App(){
   // Old app versions don't set these flags, so the web counter/GPS above keeps working there.
   const[hc,setHc]=useState({available:false,granted:false,steps:0,needsUpdate:false,checked:false});
   const[runStarting,setRunStarting]=useState(false);
+  const[locDisc,setLocDisc]=useState(false); // Google Play "prominent disclosure" before background location
+  const acceptLocDisc=()=>{try{localStorage.setItem("fs-bgloc-ok","1")}catch{}setLocDisc(false);setRunStarting(true);nativeSend({type:"runStart",mode:"run"})};
   const logActRef=useRef(logAct);logActRef.current=logAct;
   const hasHC=()=>typeof window!=="undefined"&&!!window.__FITSTREAK_HC__&&!!window.ReactNativeWebView;
   const hasBgRun=()=>typeof window!=="undefined"&&!!window.__FITSTREAK_BGRUN__&&!!window.ReactNativeWebView;
@@ -1120,7 +1122,7 @@ export default function App(){
   // ── APP UPDATE BANNER ──
   // Increment APP_VERSION when you push significant updates. Users will see a banner
   // to refresh the app. They tap "Update" → page reloads → fresh code from Vercel.
-  const APP_VERSION="1.4.0"; // bump this when pushing major updates
+  const APP_VERSION="1.4.1"; // bump this when pushing major updates
   const[showUpdateBanner,setShowUpdateBanner]=useState(false);
   useEffect(()=>{
     try{
@@ -2171,6 +2173,19 @@ export default function App(){
             <p style={{fontSize:14,color:"#B4AEB8"}}>km</p>
           </>}
         </div>
+        {locDisc&&<div role="dialog" aria-modal="true" aria-labelledby="fs-locdisc-t" style={{position:"fixed",inset:0,zIndex:200,background:"rgba(0,0,0,0.72)",display:"flex",alignItems:"flex-end",justifyContent:"center",padding:16}}>
+          <div style={{width:"100%",maxWidth:420,background:"#16141B",border:"1px solid rgba(255,255,255,0.1)",borderRadius:24,padding:"22px 20px 18px"}}>
+            <div aria-hidden="true" style={{width:48,height:48,borderRadius:24,background:"rgba(255,184,77,0.16)",display:"flex",alignItems:"center",justifyContent:"center",marginBottom:14}}>
+              <svg viewBox="0 0 24 24" width="24" height="24" style={{fill:"none",stroke:"#FFB84D",strokeWidth:2,strokeLinecap:"round",strokeLinejoin:"round"}}><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
+            </div>
+            <h2 id="fs-locdisc-t" style={{fontSize:20,fontWeight:700,color:"#F5F2EE",marginBottom:10}}>Track runs with your screen locked</h2>
+            <p style={{fontSize:14,lineHeight:"21px",color:"#F5F2EE",marginBottom:10}}>FitStreak collects location data to measure your run distance, even when the app is closed or not in use, while a run you started is in progress.</p>
+            <p style={{fontSize:13,lineHeight:"19px",color:"#B4AEB8",marginBottom:10}}>A notification shows the whole time. Tracking stops when you tap "Finish run". Your route stays on your phone; only the distance and time are saved.</p>
+            <p style={{fontSize:13,lineHeight:"19px",color:"#B4AEB8",marginBottom:18}}>On the next screens, allow location and then choose "Allow all the time".</p>
+            <button onClick={acceptLocDisc} style={btn("#FFB84D")}>Continue</button>
+            <button onClick={()=>setLocDisc(false)} style={{...ghost,marginTop:8,border:"none"}}>No thanks</button>
+          </div>
+        </div>}
         <div style={{marginBottom:12}}>
           {runStarting?<button disabled style={{...btn("#211E27"),color:"#B4AEB8"}}>Starting GPS...</button>
           :!runActive?<button onClick={startRun} style={btn("#FFB84D")}>Start run with GPS</button>
