@@ -778,6 +778,7 @@ export default function App(){
 
   // ── GPS run tracker — uses ref so distance stays accurate ──
   const startRun=()=>{
+    if(hasBgRun()){setRunStarting(true);nativeSend({type:"runStart",mode:"run"});return}
     if(!navigator.geolocation){alert("GPS not available.");return}
     setRunActive(true);setRunDist(0);setRunTime(0);
     runDistRef.current=0;lastPosRef.current=null;
@@ -807,6 +808,7 @@ export default function App(){
     runTimerRef.current=setInterval(()=>setRunTime(t=>t+1),1000);
   };
   const stopRun=()=>{
+    if(hasBgRun()){nativeSend({type:"runStop"});return}
     if(geoWatchRef.current)navigator.geolocation.clearWatch(geoWatchRef.current);
     if(runTimerRef.current)clearInterval(runTimerRef.current);
     releaseWakeLock();
@@ -817,6 +819,54 @@ export default function App(){
   };
   const haversine=(lat1,lon1,lat2,lon2)=>{const R=6371;const dLat=(lat2-lat1)*Math.PI/180;const dLon=(lon2-lon1)*Math.PI/180;const a=Math.sin(dLat/2)**2+Math.cos(lat1*Math.PI/180)*Math.cos(lat2*Math.PI/180)*Math.sin(dLon/2)**2;return R*2*Math.atan2(Math.sqrt(a),Math.sqrt(1-a))};
   const fmtTime=(s)=>`${Math.floor(s/60)}:${(s%60).toString().padStart(2,"0")}`;
+
+  // ── NATIVE TRACKING (Android app 1.2.0+): Health Connect steps + locked-screen GPS runs ──
+  // Old app versions don't set these flags, so the web counter/GPS above keeps working there.
+  const[hc,setHc]=useState({available:false,granted:false,steps:0,needsUpdate:false,checked:false});
+  const[runStarting,setRunStarting]=useState(false);
+  const logActRef=useRef(logAct);logActRef.current=logAct;
+  const hasHC=()=>typeof window!=="undefined"&&!!window.__FITSTREAK_HC__&&!!window.ReactNativeWebView;
+  const hasBgRun=()=>typeof window!=="undefined"&&!!window.__FITSTREAK_BGRUN__&&!!window.ReactNativeWebView;
+  const nativeSend=(m)=>{try{if(window.ReactNativeWebView)window.ReactNativeWebView.postMessage(JSON.stringify(m))}catch{}};
+  const connectHC=()=>nativeSend({type:"hcConnect"});
+  useEffect(()=>{
+    const handler=(event)=>{try{
+      const d=typeof event.data==="string"?JSON.parse(event.data):event.data;
+      if(!d||!d.type)return;
+      if(d.type==="hcResult"){
+        const steps=Math.max(0,Math.round(Number(d.steps)||0));
+        setHc({available:!!d.available,granted:!!d.granted,steps,needsUpdate:!!d.needsUpdate,checked:true});
+        if(d.granted&&steps>0)setU(x=>x.onboarded&&steps>(x.steps||0)?{...x,steps}:x);
+      }
+      if(d.type==="runUpdate"){
+        setRunStarting(false);
+        if(d.error){setRunActive(false);alert(d.error);return}
+        setRunActive(!!d.active);
+        if(d.active){setRunDist(Number(d.km)||0);setRunTime(Number(d.secs)||0)}
+      }
+      if(d.type==="runFinal"){
+        setRunStarting(false);setRunActive(false);setRunDist(0);setRunTime(0);
+        const km=Math.round((Number(d.km)||0)*100)/100;
+        if(km>0)logActRef.current("run",km);
+      }
+    }catch{}};
+    window.addEventListener("message",handler);
+    document.addEventListener("message",handler);
+    const t=setTimeout(()=>{if(hasHC())nativeSend({type:"hcStatus"});if(hasBgRun())nativeSend({type:"runStatus"})},800);
+    return()=>{clearTimeout(t);window.removeEventListener("message",handler);document.removeEventListener("message",handler)};
+  },[]);
+  // Phone steps: refresh every minute and whenever FitStreak comes back on screen
+  useEffect(()=>{
+    if(!hc.granted)return;
+    const read=()=>{if(document.visibilityState!=="hidden")nativeSend({type:"hcReadSteps"})};
+    const iv=setInterval(read,60000);
+    document.addEventListener("visibilitychange",read);
+    return()=>{clearInterval(iv);document.removeEventListener("visibilitychange",read)};
+  },[hc.granted]);
+  // Opening the Activity screen asks for a fresh step count
+  useEffect(()=>{if(tab==="activity"&&hc.granted)nativeSend({type:"hcReadSteps"})},[tab,hc.granted]);
+  // Smooth clock between native updates (native sends the true time every 3 s)
+  useEffect(()=>{if(!runActive||!hasBgRun())return;const iv=setInterval(()=>setRunTime(t=>t+1),1000);return()=>clearInterval(iv)},[runActive]);
 
   // ── Reels interactions: like, save, share, add to routine ──
   const toggleLikeReel=(reel)=>{
@@ -1070,7 +1120,7 @@ export default function App(){
   // ── APP UPDATE BANNER ──
   // Increment APP_VERSION when you push significant updates. Users will see a banner
   // to refresh the app. They tap "Update" → page reloads → fresh code from Vercel.
-  const APP_VERSION="1.3.0"; // bump this when pushing major updates
+  const APP_VERSION="1.4.0"; // bump this when pushing major updates
   const[showUpdateBanner,setShowUpdateBanner]=useState(false);
   useEffect(()=>{
     try{
@@ -1562,12 +1612,12 @@ export default function App(){
 
   // ── ONBOARDING ──
   if(scr==="onboarding"){const steps=[
-    <div key="0" style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:"100vh",padding:32,textAlign:"center"}}><div style={{fontSize:72,marginBottom:16}}>{"\u26A1"}</div><h1 style={{fontSize:42,fontWeight:800,background:"linear-gradient(135deg,#FF6B35,#E94560)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",marginBottom:8,letterSpacing:-1}}>FitStreak</h1><p style={{fontSize:18,color:"#b0b0b8",marginBottom:48,maxWidth:280,lineHeight:1.5}}>Your fitness, gamified. Streaks, XP, compete.</p><button onClick={()=>setOs(1)} style={BP}>Get Started →</button></div>,
+    <div key="0" style={{display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",minHeight:"100vh",padding:32,textAlign:"center"}}><div style={{fontSize:72,marginBottom:16}}>{"\u26A1"}</div><h1 style={{fontSize:42,fontWeight:800,background:"linear-gradient(135deg,#FF6B35,#FFB84D)",WebkitBackgroundClip:"text",WebkitTextFillColor:"transparent",marginBottom:8,letterSpacing:-1}}>FitStreak</h1><p style={{fontSize:18,color:"#B4AEB8",marginBottom:48,maxWidth:280,lineHeight:1.5}}>Your fitness, gamified. Streaks, XP, compete.</p><button onClick={()=>setOs(1)} style={BP}>Get Started →</button></div>,
     <div key="1" style={OS}><p style={OL}>What should we call you?</p><input value={od.name} onChange={e=>setOd(d=>({...d,name:e.target.value}))} placeholder="Your name" style={IS}/><button disabled={!od.name.trim()} onClick={()=>setOs(2)} style={{...BP,opacity:od.name.trim()?1:.4}}>Next →</button></div>,
-    <div key="2" style={OS}><p style={OL}>Your main goal?</p>{["Lose Fat \u{1F525}","Build Muscle \u{1F4AA}","Get Flexible \u{1F9D8}","Stay Active \u26A1"].map(g=><button key={g} onClick={()=>{setOd(d=>({...d,goal:g}));setOs(3)}} style={{...CB,background:od.goal===g?"#FF6B35":"#1A1A2E",color:od.goal===g?"#fff":"#aaa"}}>{g}</button>)}</div>,
-    <div key="3" style={OS}><p style={OL}>Fitness level?</p>{[["Beginner \u{1F331}","beginner"],["Intermediate \u{1F4AB}","intermediate"],["Advanced \u{1F3C6}","advanced"]].map(([l,v])=><button key={v} onClick={()=>{setOd(d=>({...d,level:v}));setOs(4)}} style={{...CB,background:od.level===v?"#FF6B35":"#1A1A2E",color:od.level===v?"#fff":"#aaa"}}>{l}</button>)}</div>,
-    <div key="4" style={OS}><p style={OL}>Workout duration?</p>{[5,10,15,20,30].map(d=><button key={d} onClick={()=>{setOd(x=>({...x,duration:d}));setOs(5)}} style={{...CB,background:od.duration===d?"#FF6B35":"#1A1A2E",color:od.duration===d?"#fff":"#aaa"}}>{d} min</button>)}</div>,
-    <div key="5" style={{...OS,textAlign:"center"}}><div style={{fontSize:64,marginBottom:16}}>{"\u{1F680}"}</div><h2 style={{fontSize:28,fontWeight:800,color:"#fff",marginBottom:8}}>You're set, {od.name}!</h2><p style={{color:"#b0b0b8",marginBottom:32,fontSize:15}}>Let's build an unbreakable streak.</p><button onClick={()=>{setU({...DU,...od,onboarded:true});setScr("app")}} style={BP}>Start My Journey {"\u26A1"}</button></div>,
+    <div key="2" style={OS}><p style={OL}>Your main goal?</p>{["Lose Fat \u{1F525}","Build Muscle \u{1F4AA}","Get Flexible \u{1F9D8}","Stay Active \u26A1"].map(g=><button key={g} onClick={()=>{setOd(d=>({...d,goal:g}));setOs(3)}} style={{...CB,background:od.goal===g?"#FF6B35":"#211E27",color:od.goal===g?"#fff":"#B4AEB8"}}>{g}</button>)}</div>,
+    <div key="3" style={OS}><p style={OL}>Fitness level?</p>{[["Beginner \u{1F331}","beginner"],["Intermediate \u{1F4AB}","intermediate"],["Advanced \u{1F3C6}","advanced"]].map(([l,v])=><button key={v} onClick={()=>{setOd(d=>({...d,level:v}));setOs(4)}} style={{...CB,background:od.level===v?"#FF6B35":"#211E27",color:od.level===v?"#fff":"#B4AEB8"}}>{l}</button>)}</div>,
+    <div key="4" style={OS}><p style={OL}>Workout duration?</p>{[5,10,15,20,30].map(d=><button key={d} onClick={()=>{setOd(x=>({...x,duration:d}));setOs(5)}} style={{...CB,background:od.duration===d?"#FF6B35":"#211E27",color:od.duration===d?"#fff":"#B4AEB8"}}>{d} min</button>)}</div>,
+    <div key="5" style={{...OS,textAlign:"center"}}><div style={{fontSize:64,marginBottom:16}}>{"\u{1F680}"}</div><h2 style={{fontSize:28,fontWeight:800,color:"#F5F2EE",marginBottom:8}}>You're set, {od.name}!</h2><p style={{color:"#B4AEB8",marginBottom:32,fontSize:15}}>Let's build an unbreakable streak.</p><button onClick={()=>{setU({...DU,...od,onboarded:true});setScr("app")}} style={BP}>Start My Journey {"\u26A1"}</button></div>,
   ];return <div style={AS}><div style={G1}/><div style={G2}/>{steps[os]}</div>}
 
   // ── HOME — v1.3.0 "living flame" redesign ──
@@ -1740,60 +1790,60 @@ export default function App(){
 
   // ── WORKOUT PLAYER ──
   const Workout=()=>{if(!wa){setTab("home");return null}const ex=wa.exercises[ei];const pr=((ei+1)/wa.exercises.length)*100;
-  return <div className="screen-wrap" style={{minHeight:"100vh",background:"#0A0A0F",padding:"0 16px",position:"relative",zIndex:1}}>
-    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}><button onClick={()=>{setWa(null);setTab("home")}} style={BB}>← Back</button><span style={{fontSize:13,color:"#b0b0b8"}}>{ei+1}/{wa.exercises.length}</span></div>
-    <div style={{background:"#1A1A2E",borderRadius:6,height:5,marginBottom:20,overflow:"hidden"}}><div style={{width:`${pr}%`,height:"100%",background:"linear-gradient(90deg,#FF6B35,#E94560)",borderRadius:6,transition:"width .5s"}}/></div>
-    <h1 style={{fontSize:22,fontWeight:800,color:"#fff",marginBottom:2}}>{wa.name}</h1>
-    <p style={{fontSize:13,color:"#b0b0b8",marginBottom:16}}>{wa.duration}m · {wa.exercises.length} exercises</p>
-    <div style={{background:"linear-gradient(135deg,#1A1A2E,#0F3460)",borderRadius:20,padding:24,marginBottom:16,textAlign:"center",border:"1px solid #ffffff10"}}>
+  return <div className="screen-wrap" style={{minHeight:"100vh",background:"#0B0A0E",padding:"0 16px",position:"relative",zIndex:1}}>
+    <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:16}}><button onClick={()=>{setWa(null);setTab("home")}} style={BB}>← Back</button><span style={{fontSize:13,color:"#B4AEB8"}}>{ei+1}/{wa.exercises.length}</span></div>
+    <div style={{background:"#211E27",borderRadius:6,height:5,marginBottom:20,overflow:"hidden"}}><div style={{width:`${pr}%`,height:"100%",background:"#FF6B35",borderRadius:6,transition:"width .5s"}}/></div>
+    <h1 style={{fontSize:22,fontWeight:800,color:"#F5F2EE",marginBottom:2}}>{wa.name}</h1>
+    <p style={{fontSize:13,color:"#B4AEB8",marginBottom:16}}>{wa.duration}m · {wa.exercises.length} exercises</p>
+    <div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",borderRadius:20,padding:24,marginBottom:16,textAlign:"center",border:"1px solid rgba(255,255,255,0.08)"}}>
       <p style={{fontSize:12,color:"#FF6B35",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>Current Exercise</p>
       <div style={{display:"flex",justifyContent:"center",marginBottom:8}}><ExAnim type={ex.anim||"jj"} size={140}/></div>
-      <h2 style={{fontSize:24,fontWeight:900,color:"#fff",marginBottom:10}}>{ex.name}</h2>
+      <h2 style={{fontSize:24,fontWeight:900,color:"#F5F2EE",marginBottom:10}}>{ex.name}</h2>
       <div style={{display:"flex",justifyContent:"center",gap:20,marginBottom:14}}>
-        <div><span style={{fontSize:22,fontWeight:800,color:"#FF6B35"}}>{ex.sets}</span><p style={{fontSize:11,color:"#b0b0b8"}}>Sets</p></div>
-        <div><span style={{fontSize:22,fontWeight:800,color:"#E94560"}}>{ex.reps}</span><p style={{fontSize:11,color:"#b0b0b8"}}>Reps</p></div>
-        <div><span style={{fontSize:22,fontWeight:800,color:"#667eea"}}>{ex.rest}s</span><p style={{fontSize:11,color:"#b0b0b8"}}>Rest</p></div>
+        <div><span style={{fontSize:22,fontWeight:800,color:"#FF6B35"}}>{ex.sets}</span><p style={{fontSize:11,color:"#B4AEB8"}}>Sets</p></div>
+        <div><span style={{fontSize:22,fontWeight:800,color:"#E94560"}}>{ex.reps}</span><p style={{fontSize:11,color:"#B4AEB8"}}>Reps</p></div>
+        <div><span style={{fontSize:22,fontWeight:800,color:"#8CC8FF"}}>{ex.rest}s</span><p style={{fontSize:11,color:"#B4AEB8"}}>Rest</p></div>
       </div>
-      <div style={{background:"#ffffff08",borderRadius:10,padding:10}}><p style={{fontSize:12,color:"#ccc"}}>{"\u{1F4A1}"} {ex.tip}</p></div>
+      <div style={{background:"rgba(255,255,255,0.06)",borderRadius:10,padding:10}}><p style={{fontSize:12,color:"#B4AEB8"}}>{"\u{1F4A1}"} {ex.tip}</p></div>
         <button onClick={()=>openExternal(`https://m.youtube.com/results?search_query=how+to+do+${encodeURIComponent(ex.name)}+exercise+proper+form`)} style={{display:"block",width:"100%",marginTop:10,background:"#FF000020",border:"1px solid #FF000040",borderRadius:10,padding:"8px 14px",textAlign:"center",color:"#ff4444",fontSize:13,fontWeight:600,cursor:"pointer"}}>{"\u25B6"} Watch Exercise Demo on YouTube</button>
         {/* AI Posture Analyzer — Peak Form Photo */}
         <div style={{marginTop:10,background:"#11998e08",border:"1px solid #11998e20",borderRadius:10,padding:10}}>
-          <p style={{fontSize:11,color:"#38ef7d",fontWeight:700,marginBottom:4}}>{"\u{1F4F8}"} AI Form Check {!isPro&&"(Pro)"}</p>
-          <p style={{fontSize:11,color:"#b0b0b8",lineHeight:1.5,marginBottom:8}}>Have someone take a photo from the <b style={{color:"#fff"}}>side view</b> while you hold the hardest position (bottom of squat, plank, etc.). AI checks your alignment.</p>
-          <button onClick={()=>{if(!tryFeatureAccess("posture","AI Form Check"))return;openCameraForScan("posture",ex.name)}} disabled={postureLoading} style={{display:"block",width:"100%",background:isPro?"linear-gradient(135deg,#38ef7d,#11998e)":"#1A1A2E",borderRadius:10,padding:"10px 14px",textAlign:"center",cursor:isPro?"pointer":"default",border:isPro?"none":"1px solid #ffffff15"}}>
-            <span style={{color:isPro?"#0A0A0F":"#b0b0b8",fontSize:13,fontWeight:700}}>{postureLoading?"Analyzing form...":"\u{1F4F7} Snap Peak Form Photo"}</span>
-            {!isPro&&<span style={{display:"block",fontSize:10,color:"#9a9aa2",marginTop:2}}>Pro feature \u2014 tap to unlock</span>}
+          <p style={{fontSize:11,color:"#7BD88F",fontWeight:700,marginBottom:4}}>{"\u{1F4F8}"} AI Form Check {!isPro&&"(Pro)"}</p>
+          <p style={{fontSize:11,color:"#B4AEB8",lineHeight:1.5,marginBottom:8}}>Have someone take a photo from the <b style={{color:"#F5F2EE"}}>side view</b> while you hold the hardest position (bottom of squat, plank, etc.). AI checks your alignment.</p>
+          <button onClick={()=>{if(!tryFeatureAccess("posture","AI Form Check"))return;openCameraForScan("posture",ex.name)}} disabled={postureLoading} style={{display:"block",width:"100%",background:isPro?"#FF6B35":"#211E27",borderRadius:10,padding:"10px 14px",textAlign:"center",cursor:isPro?"pointer":"default",border:isPro?"none":"1px solid rgba(255,255,255,0.08)"}}>
+            <span style={{color:isPro?"#1B0D06":"#B4AEB8",fontSize:13,fontWeight:700}}>{postureLoading?"Analyzing form...":"\u{1F4F7} Snap Peak Form Photo"}</span>
+            {!isPro&&<span style={{display:"block",fontSize:10,color:"#B4AEB8",marginTop:2}}>Pro feature – tap to unlock</span>}
           </button>
           {/* Hidden file input for browser fallback */}
           <input id="posture-camera-input" type="file" accept="image/*" capture="environment" onChange={e=>{if(e.target.files[0])analyzePosture(e.target.files[0],ex.name)}} style={{display:"none"}}/>
           {postureResult&&!postureResult.error&&<div style={{marginTop:8,background:"#11998e15",border:"1px solid #11998e30",borderRadius:10,padding:12}}>
-            <p style={{fontSize:13,fontWeight:700,color:"#38ef7d",marginBottom:6}}>{"\u{1F3AF}"} Form Analysis: {postureResult.score}/10</p>
-            <p style={{fontSize:12,color:"#fff",lineHeight:1.5,marginBottom:6}}>{postureResult.feedback}</p>
+            <p style={{fontSize:13,fontWeight:700,color:"#7BD88F",marginBottom:6}}>{"\u{1F3AF}"} Form Analysis: {postureResult.score}/10</p>
+            <p style={{fontSize:12,color:"#F5F2EE",lineHeight:1.5,marginBottom:6}}>{postureResult.feedback}</p>
             {postureResult.corrections&&<div style={{background:"#FF6B3515",border:"1px solid #FF6B3530",borderRadius:8,padding:8,marginTop:6}}>
               <p style={{fontSize:11,fontWeight:700,color:"#FF6B35",marginBottom:4}}>{"\u26A0\uFE0F"} Corrections:</p>
-              <p style={{fontSize:11,color:"#fff",lineHeight:1.5}}>{postureResult.corrections}</p>
+              <p style={{fontSize:11,color:"#F5F2EE",lineHeight:1.5}}>{postureResult.corrections}</p>
             </div>}
-            <button onClick={()=>setPostureResult(null)} style={{marginTop:8,background:"none",border:"none",color:"#9a9aa2",fontSize:11,cursor:"pointer"}}>Dismiss</button>
+            <button onClick={()=>setPostureResult(null)} style={{marginTop:8,background:"none",border:"none",color:"#B4AEB8",fontSize:11,cursor:"pointer"}}>Dismiss</button>
           </div>}
           {postureResult&&postureResult.error&&<p style={{fontSize:12,color:"#E94560",marginTop:6}}>{postureResult.error}</p>}
         </div>
     </div>
-    <div style={{textAlign:"center",marginBottom:20}}>{tr?<div><p style={{fontSize:13,color:"#b0b0b8",marginBottom:6}}>Rest Timer</p><span style={{fontSize:44,fontWeight:900,color:"#FF6B35"}}>{tm}s</span></div>:<button onClick={()=>{setTm(ex.rest);setTr(true)}} style={{background:"#1A1A2E",border:"1px solid #FF6B35",borderRadius:12,padding:"9px 22px",color:"#FF6B35",fontSize:13,fontWeight:600,cursor:"pointer"}}>Start Rest Timer ({ex.rest}s)</button>}</div>
-    <div style={{display:"flex",gap:10}}>{ei>0&&<button onClick={()=>setEi(i=>i-1)} style={{...BS,flex:1}}>← Previous</button>}{ei<wa.exercises.length-1?<button onClick={()=>{setEi(i=>i+1);setTr(false)}} style={{...BP,flex:1}}>Next Exercise →</button>:<button onClick={()=>cw(wa)} style={{...BP,flex:1,background:"linear-gradient(135deg,#38ef7d,#11998e)"}}>Complete {"\u2705"}</button>}</div>
+    <div style={{textAlign:"center",marginBottom:20}}>{tr?<div><p style={{fontSize:13,color:"#B4AEB8",marginBottom:6}}>Rest Timer</p><span style={{fontSize:44,fontWeight:900,color:"#FF6B35"}}>{tm}s</span></div>:<button onClick={()=>{setTm(ex.rest);setTr(true)}} style={{background:"#211E27",border:"1px solid #FF6B35",borderRadius:12,padding:"9px 22px",color:"#FF6B35",fontSize:13,fontWeight:600,cursor:"pointer"}}>Start Rest Timer ({ex.rest}s)</button>}</div>
+    <div style={{display:"flex",gap:10}}>{ei>0&&<button onClick={()=>setEi(i=>i-1)} style={{...BS,flex:1}}>← Previous</button>}{ei<wa.exercises.length-1?<button onClick={()=>{setEi(i=>i+1);setTr(false)}} style={{...BP,flex:1}}>Next Exercise →</button>:<button onClick={()=>cw(wa)} style={{...BP,flex:1,background:"#FF6B35"}}>Complete {"\u2705"}</button>}</div>
   </div>};
 
   // ── FITNESS TEST ──
   const FTest=()=>{const ss=[null,{l:"Your Age",k:"age",p:"22",un:"years"},{l:"Height",k:"height",p:"170",un:"cm"},{l:"Weight",k:"weight",p:"65",un:"kg"},{l:"Push-ups in 30s",k:"pushups",p:"15",un:"reps"},{l:"Sit & Reach",k:"flexibility",p:"25",un:"cm"},{l:"Resting Heart Rate",k:"heartRate",p:"72",un:"BPM"}];
   if(fts===7){const fa=cfa(ftd);const diff=ftd.age-fa;const iy=diff>0;if(u.fitnessAge!==fa)setTimeout(()=>{setU(x=>{const nb=[...x.badges];if(!nb.includes("age_test"))nb.push("age_test");return{...x,fitnessAge:fa,realAge:ftd.age,badges:nb}});axp(30)},100);
-  return <div style={{minHeight:"100vh",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:24,textAlign:"center",position:"relative",zIndex:1}}><div style={{background:"linear-gradient(135deg,#1A1A2E,#0F3460)",borderRadius:24,padding:28,width:"100%",maxWidth:360,border:"1px solid #ffffff10",position:"relative",overflow:"hidden"}}><div style={{position:"absolute",top:-40,right:-40,fontSize:100,opacity:.1}}>{"\u{1F9EC}"}</div><p style={{fontSize:11,color:"#b0b0b8",textTransform:"uppercase",letterSpacing:2,marginBottom:6}}>Your Fitness Age</p><div style={{fontSize:64,fontWeight:900,color:iy?"#38ef7d":"#E94560",lineHeight:1,marginBottom:8}}>{fa}</div><p style={{fontSize:15,color:"#aaa",marginBottom:18}}>{iy?`\u{1F389} ${diff} years younger!`:`Body feels ${Math.abs(diff)}y older`}</p><div style={{background:"#ffffff08",borderRadius:12,padding:14,marginBottom:18,textAlign:"left"}}>{[["Age",ftd.age],["Push-ups",ftd.pushups],["HR",ftd.heartRate+" BPM"],["BMI",(ftd.weight/((ftd.height/100)**2)).toFixed(1)]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"4px 0"}}><span style={{color:"#b0b0b8",fontSize:12}}>{l}</span><span style={{color:"#fff",fontSize:12,fontWeight:600}}>{v}</span></div>)}</div><button onClick={()=>{setU(x=>({...x,shares:x.shares+1}));setPop({type:"share",fa})}} style={{...BP,width:"100%",marginBottom:8,background:"linear-gradient(135deg,#667eea,#764ba2)"}}>Share {"\u{1F4E4}"}</button><button onClick={()=>setTab("home")} style={{...BS,width:"100%"}}>Back</button></div></div>}
+  return <div style={{minHeight:"100vh",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:24,textAlign:"center",position:"relative",zIndex:1}}><div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",borderRadius:24,padding:28,width:"100%",maxWidth:360,border:"1px solid rgba(255,255,255,0.08)",position:"relative",overflow:"hidden"}}><p style={{fontSize:11,color:"#B4AEB8",textTransform:"uppercase",letterSpacing:2,marginBottom:6}}>Your Fitness Age</p><div style={{fontSize:64,fontWeight:900,color:iy?"#7BD88F":"#E94560",lineHeight:1,marginBottom:8}}>{fa}</div><p style={{fontSize:15,color:"#B4AEB8",marginBottom:18}}>{iy?`\u{1F389} ${diff} years younger!`:`Body feels ${Math.abs(diff)}y older`}</p><div style={{background:"rgba(255,255,255,0.06)",borderRadius:12,padding:14,marginBottom:18,textAlign:"left"}}>{[["Age",ftd.age],["Push-ups",ftd.pushups],["HR",ftd.heartRate+" BPM"],["BMI",(ftd.weight/((ftd.height/100)**2)).toFixed(1)]].map(([l,v])=><div key={l} style={{display:"flex",justifyContent:"space-between",padding:"4px 0"}}><span style={{color:"#B4AEB8",fontSize:12}}>{l}</span><span style={{color:"#F5F2EE",fontSize:12,fontWeight:600}}>{v}</span></div>)}</div><button onClick={()=>{setU(x=>({...x,shares:x.shares+1}));setPop({type:"share",fa})}} style={{...BP,width:"100%",marginBottom:8,background:"#FF6B35"}}>Share {"\u{1F4E4}"}</button><button onClick={()=>setTab("home")} style={{...BS,width:"100%"}}>Back</button></div></div>}
   const step=ss[fts];
   return <div style={{minHeight:"100vh",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",padding:24,position:"relative",zIndex:1}}>
     <button onClick={()=>fts===1?setTab("home"):setFts(s=>s-1)} style={{...BB,alignSelf:"flex-start",marginBottom:28}}>← Back</button>
     <div style={{width:"100%",maxWidth:360}}>
-      <div style={{display:"flex",gap:4,marginBottom:28}}>{[1,2,3,4,5,6].map(i=><div key={i} style={{flex:1,height:4,borderRadius:2,background:i<=fts?"#FF6B35":"#1A1A2E"}}/>)}</div>
+      <div style={{display:"flex",gap:4,marginBottom:28}}>{[1,2,3,4,5,6].map(i=><div key={i} style={{flex:1,height:4,borderRadius:2,background:i<=fts?"#FF6B35":"#211E27"}}/>)}</div>
       <p style={{fontSize:13,color:"#FF6B35",fontWeight:600,marginBottom:6}}>Step {fts}/6</p>
-      <h2 style={{fontSize:22,fontWeight:800,color:"#fff",marginBottom:20}}>{step.l}</h2>
-      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:28}}><input type="text" inputMode="numeric" pattern="[0-9]*" value={ftd[step.k]||""} onChange={e=>setFtd(d=>({...d,[step.k]:Number(e.target.value)}))} placeholder={`e.g. ${step.p}`} style={{...IS,flex:1}} autoFocus/><span style={{color:"#b0b0b8",fontSize:13,minWidth:36}}>{step.un}</span></div>
+      <h2 style={{fontSize:22,fontWeight:800,color:"#F5F2EE",marginBottom:20}}>{step.l}</h2>
+      <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:28}}><input type="text" inputMode="numeric" pattern="[0-9]*" value={ftd[step.k]||""} onChange={e=>setFtd(d=>({...d,[step.k]:Number(e.target.value)}))} placeholder={`e.g. ${step.p}`} style={{...IS,flex:1}} autoFocus/><span style={{color:"#B4AEB8",fontSize:13,minWidth:36}}>{step.un}</span></div>
       <button disabled={!ftd[step.k]} onClick={()=>setFts(s=>s+1)} style={{...BP,width:"100%",opacity:ftd[step.k]?1:.4}}>{fts===6?"See My Fitness Age \u{1F9EC}":"Next →"}</button>
     </div>
   </div>};
@@ -1811,28 +1861,28 @@ export default function App(){
       return <div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1,minHeight:"100vh"}}>
         <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:20}}>
           <button onClick={()=>setShowRoutine(false)} style={BB}>{"\u2190"}</button>
-          <h1 style={{fontSize:22,fontWeight:800,color:"#fff"}}>My Routine {"\u{1F4CB}"}</h1>
+          <h1 style={{fontSize:22,fontWeight:800,color:"#F5F2EE"}}>My Routine {"\u{1F4CB}"}</h1>
         </div>
         {myRoutine.length===0?<div style={{textAlign:"center",padding:"60px 20px"}}>
           <div style={{fontSize:48,marginBottom:12}}>{"\u{1F4CB}"}</div>
-          <p style={{fontSize:15,color:"#fff",fontWeight:600,marginBottom:8}}>No workouts saved yet</p>
-          <p style={{fontSize:13,color:"#b0b0b8",marginBottom:20}}>Add workouts from Explore to build your routine</p>
+          <p style={{fontSize:15,color:"#F5F2EE",fontWeight:600,marginBottom:8}}>No workouts saved yet</p>
+          <p style={{fontSize:13,color:"#B4AEB8",marginBottom:20}}>Add workouts from Explore to build your routine</p>
           <button onClick={()=>setShowRoutine(false)} style={{...BP,padding:"12px 24px"}}>Browse Workouts</button>
         </div>:
         <div>
-          <p style={{fontSize:13,color:"#b0b0b8",marginBottom:14}}>{myRoutine.length} workout{myRoutine.length>1?"s":""} in your routine</p>
+          <p style={{fontSize:13,color:"#B4AEB8",marginBottom:14}}>{myRoutine.length} workout{myRoutine.length>1?"s":""} in your routine</p>
           {myRoutine.map((rt,idx)=>{
             const linkedWorkout=WORKOUTS_DB.find(w=>w.id===rt.workoutId);
-            return <div key={rt.id} style={{background:"#12121A",border:"1px solid #ffffff10",borderRadius:14,padding:14,marginBottom:10}}>
+            return <div key={rt.id} style={{background:"#16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:14,padding:14,marginBottom:10}}>
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
                 <div style={{flex:1,minWidth:0}}>
-                  <p style={{fontSize:15,fontWeight:700,color:"#fff",marginBottom:2}}>{rt.title}</p>
-                  <p style={{fontSize:11,color:"#b0b0b8"}}>{rt.duration} · @{rt.trainer}</p>
+                  <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>{rt.title}</p>
+                  <p style={{fontSize:11,color:"#B4AEB8"}}>{rt.duration} · @{rt.trainer}</p>
                 </div>
                 <button onClick={()=>removeFromRoutine(rt.id)} style={{background:"#E9456020",border:"1px solid #E9456040",borderRadius:8,padding:"4px 10px",color:"#E94560",fontSize:11,cursor:"pointer"}}>Remove</button>
               </div>
               <div style={{display:"flex",flexWrap:"wrap",gap:4,marginBottom:10}}>
-                {rt.exercises.slice(0,4).map((ex,i)=><span key={i} style={{background:"#1A1A2E",borderRadius:6,padding:"3px 8px",fontSize:10,color:"#b0b0b8"}}>{ex}</span>)}
+                {rt.exercises.slice(0,4).map((ex,i)=><span key={i} style={{background:"#211E27",borderRadius:6,padding:"3px 8px",fontSize:10,color:"#B4AEB8"}}>{ex}</span>)}
               </div>
               {linkedWorkout&&<button onClick={()=>{setWa(linkedWorkout);setEi(0);setTab("wo");setShowRoutine(false)}} style={{...BP,width:"100%",fontSize:13,padding:"10px"}}>{"\u{1F4AA}"} Start This Workout</button>}
             </div>
@@ -1844,14 +1894,14 @@ export default function App(){
     return <div style={{height:"100vh",position:"relative",overflow:"hidden"}}><div style={{height:"100%",background:r.gradient,display:"flex",flexDirection:"column",justifyContent:"flex-end",padding:24,paddingBottom:100,position:"relative"}}>
       {/* Header with Back button */}
       <div style={{position:"absolute",top:16,left:16,right:16,display:"flex",justifyContent:"space-between",alignItems:"center",zIndex:5}}>
-        <button onClick={()=>setTab("home")} style={{background:"#00000060",border:"1px solid #ffffff30",borderRadius:10,padding:"8px 12px",color:"#fff",fontSize:13,fontWeight:600,cursor:"pointer",backdropFilter:"blur(10px)",display:"flex",alignItems:"center",gap:4}}>{"\u2190"} Back</button>
+        <button onClick={()=>setTab("home")} style={{background:"#00000060",border:"1px solid #ffffff30",borderRadius:10,padding:"8px 12px",color:"#F5F2EE",fontSize:13,fontWeight:600,cursor:"pointer",backdropFilter:"blur(10px)",display:"flex",alignItems:"center",gap:4}}>{"\u2190"} Back</button>
         <div style={{display:"flex",gap:6,alignItems:"center"}}>
           <span style={{fontSize:11,color:"#ffffffcc",background:"#00000050",padding:"4px 8px",borderRadius:8}}>{ri+1}/{REELS.length}</span>
-          <button onClick={()=>setShowRoutine(true)} style={{background:"#00000060",border:"1px solid #ffffff30",borderRadius:8,padding:"5px 10px",color:"#fff",fontSize:11,fontWeight:600,cursor:"pointer",backdropFilter:"blur(10px)"}}>{"\u{1F4CB}"} Routine ({myRoutine.length})</button>
+          <button onClick={()=>setShowRoutine(true)} style={{background:"#00000060",border:"1px solid #ffffff30",borderRadius:8,padding:"5px 10px",color:"#F5F2EE",fontSize:11,fontWeight:600,cursor:"pointer",backdropFilter:"blur(10px)"}}>{"\u{1F4CB}"} Routine ({myRoutine.length})</button>
         </div>
       </div>
       <div style={{position:"absolute",top:60,right:16,background:"#00000060",borderRadius:8,padding:"4px 10px",zIndex:5,backdropFilter:"blur(10px)"}}>
-        <span style={{color:"#fff",fontSize:12,fontWeight:600}}>{"\u23F1"} {r.duration}</span>
+        <span style={{color:"#F5F2EE",fontSize:12,fontWeight:600}}>{"\u23F1"} {r.duration}</span>
       </div>
 
       {/* Main Content Area */}
@@ -1863,11 +1913,11 @@ export default function App(){
             </div>
             <div style={{background:"#00000040",borderRadius:12,padding:10,marginBottom:10,backdropFilter:"blur(8px)"}}>
               <p style={{fontSize:11,color:"#ffffffaa",textTransform:"uppercase",letterSpacing:1.5,marginBottom:4}}>Now Showing</p>
-              <p style={{fontSize:18,fontWeight:800,color:"#fff"}}>{currentEx}</p>
+              <p style={{fontSize:18,fontWeight:800,color:"#F5F2EE"}}>{currentEx}</p>
             </div>
             <div style={{textAlign:"left",padding:"0 8px",maxHeight:120,overflowY:"auto"}}>
               {r.exercises.map((ex,i) => (
-                <button key={i} onClick={()=>setReelExIdx(i)} style={{display:"flex",alignItems:"center",gap:8,marginBottom:4,width:"100%",background:i===reelExIdx%r.exercises.length?"#ffffff20":"transparent",borderRadius:8,padding:"6px 10px",border:"none",cursor:"pointer"}}>
+                <button key={i} onClick={()=>setReelExIdx(i)} style={{display:"flex",alignItems:"center",gap:8,marginBottom:4,width:"100%",background:i===reelExIdx%r.exercises.length?"rgba(255,255,255,0.12)":"transparent",borderRadius:8,padding:"6px 10px",border:"none",cursor:"pointer"}}>
                   <div style={{width:22,height:22,borderRadius:"50%",background:i===reelExIdx%r.exercises.length?"#fff":"#ffffff30",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>
                     <span style={{fontSize:11,fontWeight:700,color:i===reelExIdx%r.exercises.length?"#000":"#fff"}}>{i+1}</span>
                   </div>
@@ -1875,7 +1925,7 @@ export default function App(){
                 </button>
               ))}
             </div>
-            <button onClick={()=>setRp(false)} style={{marginTop:10,background:"#ffffff15",border:"1px solid #ffffff30",borderRadius:10,padding:"8px 20px",color:"#fff",fontSize:13,fontWeight:600,cursor:"pointer"}}>Stop Demo</button>
+            <button onClick={()=>setRp(false)} style={{marginTop:10,background:"rgba(255,255,255,0.08)",border:"1px solid #ffffff30",borderRadius:10,padding:"8px 20px",color:"#F5F2EE",fontSize:13,fontWeight:600,cursor:"pointer"}}>Stop Demo</button>
           </div>
         ) : (
           <div style={{textAlign:"center",cursor:"pointer"}} onClick={()=>{setRp(true);setReelExIdx(0)}}>
@@ -1884,7 +1934,7 @@ export default function App(){
             </div>
             <div style={{display:"inline-flex",alignItems:"center",gap:8,background:"#ffffff25",borderRadius:50,padding:"10px 24px",backdropFilter:"blur(10px)",border:"1px solid #ffffff30"}}>
               <span style={{fontSize:18}}>{"\u25B6"}</span>
-              <span style={{color:"#fff",fontSize:14,fontWeight:700}}>Follow Along</span>
+              <span style={{color:"#F5F2EE",fontSize:14,fontWeight:700}}>Follow Along</span>
             </div>
             <p style={{color:"#ffffffbb",fontSize:11,marginTop:6}}>Tap to see exercises</p>
           </div>
@@ -1893,14 +1943,14 @@ export default function App(){
 
       {/* Bottom Info */}
       <div style={{position:"relative",zIndex:4}}>
-        <h2 style={{fontSize:21,fontWeight:900,color:"#fff",marginBottom:3}}>{r.title}</h2>
+        <h2 style={{fontSize:21,fontWeight:900,color:"#F5F2EE",marginBottom:3}}>{r.title}</h2>
         <p style={{fontSize:12,color:"#ffffffcc",marginBottom:8}}>@{r.trainer} · {r.views} views</p>
         <div style={{display:"flex",flexWrap:"wrap",gap:4,marginBottom:12}}>
-          {r.exercises.slice(0,3).map((ex,i) => <span key={i} style={{background:"#ffffff20",borderRadius:8,padding:"3px 8px",fontSize:10,color:"#fff"}}>{ex}</span>)}
+          {r.exercises.slice(0,3).map((ex,i) => <span key={i} style={{background:"rgba(255,255,255,0.12)",borderRadius:8,padding:"3px 8px",fontSize:10,color:"#F5F2EE"}}>{ex}</span>)}
         </div>
         <div style={{display:"flex",gap:6}}>
-          <button onClick={()=>addReelToRoutine(r)} disabled={!!inRoutine} style={{flex:1,background:inRoutine?"#38ef7d40":"#ffffff20",backdropFilter:"blur(10px)",border:`1px solid ${inRoutine?"#38ef7d80":"#ffffff30"}`,borderRadius:10,padding:"10px 12px",color:"#fff",fontSize:12,fontWeight:700,cursor:inRoutine?"default":"pointer"}}>{inRoutine?"\u2713 In Routine":"+ Add to Routine"}</button>
-          <button onClick={()=>{const w=WORKOUTS_DB.find(x=>x.id===r.workoutId)||WORKOUTS_DB[0];setWa(w);setEi(0);setTab("wo")}} style={{flex:1,background:"#ffffff40",backdropFilter:"blur(10px)",border:"1px solid #ffffff40",borderRadius:10,padding:"10px 12px",color:"#fff",fontSize:12,fontWeight:700,cursor:"pointer"}}>{"\u{1F4AA}"} Start</button>
+          <button onClick={()=>addReelToRoutine(r)} disabled={!!inRoutine} style={{flex:1,background:inRoutine?"#38ef7d40":"rgba(255,255,255,0.12)",backdropFilter:"blur(10px)",border:`1px solid ${inRoutine?"#38ef7d80":"#ffffff30"}`,borderRadius:10,padding:"10px 12px",color:"#F5F2EE",fontSize:12,fontWeight:700,cursor:inRoutine?"default":"pointer"}}>{inRoutine?"\u2713 In Routine":"+ Add to Routine"}</button>
+          <button onClick={()=>{const w=WORKOUTS_DB.find(x=>x.id===r.workoutId)||WORKOUTS_DB[0];setWa(w);setEi(0);setTab("wo")}} style={{flex:1,background:"#ffffff40",backdropFilter:"blur(10px)",border:"1px solid #ffffff40",borderRadius:10,padding:"10px 12px",color:"#F5F2EE",fontSize:12,fontWeight:700,cursor:"pointer"}}>{"\u{1F4AA}"} Start</button>
         </div>
       </div>
 
@@ -1934,29 +1984,29 @@ export default function App(){
   // ── FOOD TRACKER — Manual Entry + AI Lookup + Database ──
   const Food=()=>{const cats=["all","breakfast","lunch","snack","drink","sweet","fruit"];const ff=FOOD_DB.filter(f=>(fc==="all"||f.category===fc)&&(!fs||f.name.toLowerCase().includes(fs.toLowerCase())||f.region.toLowerCase().includes(fs.toLowerCase())));const tl=u.foodLog||[];const tots=tl.reduce((a,f)=>({cal:a.cal+f.cal,protein:a.protein+(f.protein||0),carbs:a.carbs+(f.carbs||0),fat:a.fat+(f.fat||0)}),{cal:0,protein:0,carbs:0,fat:0});
   return <div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1}}>
-    <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:20}}><button onClick={()=>setTab("home")} style={BB}>{"\u2190"}</button><h1 style={{fontSize:22,fontWeight:800,color:"#fff"}}>Food Tracker {"\u{1F37D}\uFE0F"}</h1></div>
+    <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:20}}><button onClick={()=>setTab("home")} style={BB}>{"\u2190"}</button><h1 style={{fontSize:22,fontWeight:800,color:"#F5F2EE"}}>Food Tracker {"\u{1F37D}\uFE0F"}</h1></div>
     {/* Daily Summary */}
-    <div style={{background:"linear-gradient(135deg,#FF6B35,#E94560)",borderRadius:18,padding:20,marginBottom:18,position:"relative",overflow:"hidden"}}><div style={{position:"absolute",top:-20,right:-20,fontSize:80,opacity:.1}}>{"\u{1F37D}\uFE0F"}</div><p style={{fontSize:11,color:"#ffffffaa",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>Today's Intake</p><div style={{display:"flex",alignItems:"baseline",gap:6,marginBottom:10}}><span style={{fontSize:42,fontWeight:900,color:"#fff"}}>{tots.cal}</span><span style={{fontSize:15,color:"#ffffffcc"}}>/ 2000 kcal</span></div><div style={{background:"#ffffff30",borderRadius:6,height:8,marginBottom:12,overflow:"hidden"}}><div style={{width:`${Math.min((tots.cal/2e3)*100,100)}%`,height:"100%",background:"#fff",borderRadius:6,transition:"width .3s"}}/></div><div style={{display:"flex",gap:16}}><div><span style={{fontSize:11,color:"#ffffffaa"}}>Protein</span><p style={{fontSize:16,fontWeight:700,color:"#fff"}}>{tots.protein}g</p></div><div><span style={{fontSize:11,color:"#ffffffaa"}}>Carbs</span><p style={{fontSize:16,fontWeight:700,color:"#fff"}}>{tots.carbs}g</p></div><div><span style={{fontSize:11,color:"#ffffffaa"}}>Fat</span><p style={{fontSize:16,fontWeight:700,color:"#fff"}}>{tots.fat}g</p></div><div><span style={{fontSize:11,color:"#ffffffaa"}}>Items</span><p style={{fontSize:16,fontWeight:700,color:"#fff"}}>{tl.length}</p></div></div></div>
+    <div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:18,padding:20,marginBottom:18,position:"relative",overflow:"hidden"}}><p style={{fontSize:11,color:"#ffffffaa",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>Today's Intake</p><div style={{display:"flex",alignItems:"baseline",gap:6,marginBottom:10}}><span style={{fontSize:42,fontWeight:900,color:"#F5F2EE"}}>{tots.cal}</span><span style={{fontSize:15,color:"#ffffffcc"}}>/ 2000 kcal</span></div><div style={{background:"#ffffff30",borderRadius:6,height:8,marginBottom:12,overflow:"hidden"}}><div style={{width:`${Math.min((tots.cal/2e3)*100,100)}%`,height:"100%",background:"#FF6B35",borderRadius:6,transition:"width .3s"}}/></div><div style={{display:"flex",gap:16}}><div><span style={{fontSize:11,color:"#ffffffaa"}}>Protein</span><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{tots.protein}g</p></div><div><span style={{fontSize:11,color:"#ffffffaa"}}>Carbs</span><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{tots.carbs}g</p></div><div><span style={{fontSize:11,color:"#ffffffaa"}}>Fat</span><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{tots.fat}g</p></div><div><span style={{fontSize:11,color:"#ffffffaa"}}>Items</span><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{tl.length}</p></div></div></div>
 
     {/* AI Food Scanner — Pro feature with 1 free/week */}
-    <div style={{background:"linear-gradient(135deg,#667eea,#764ba2)",borderRadius:16,padding:2,marginBottom:14}}>
-      <div style={{background:"#0e0e18",borderRadius:14,padding:14}}>
+    <div style={{background:"rgba(255,255,255,0.1)",borderRadius:16,padding:2,marginBottom:14}}>
+      <div style={{background:"#16141B",borderRadius:14,padding:14}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
-          <div><p style={{fontSize:14,fontWeight:700,color:"#fff"}}>{"\u{1F4F7}"} AI Food Scanner</p><p style={{fontSize:11,color:"#b0b0b8"}}>{!isPro?"1 free scan/week \u2022 Pro: unlimited":"Take a photo \u2014 AI calculates calories"}</p></div>
-          {!isPro&&(checkFreeWeeklyAccess("foodscan").allowed?<span style={{fontSize:10,color:"#38ef7d",fontWeight:700,background:"#38ef7d15",padding:"3px 8px",borderRadius:6}}>FREE</span>:<span style={{fontSize:10,color:"#667eea",fontWeight:600,background:"#667eea20",padding:"3px 8px",borderRadius:6}}>PRO</span>)}
+          <div><p style={{fontSize:14,fontWeight:700,color:"#F5F2EE"}}>{"\u{1F4F7}"} AI Food Scanner</p><p style={{fontSize:11,color:"#B4AEB8"}}>{!isPro?"1 free scan/week \u2022 Pro: unlimited":"Take a photo \u2014 AI calculates calories"}</p></div>
+          {!isPro&&(checkFreeWeeklyAccess("foodscan").allowed?<span style={{fontSize:10,color:"#7BD88F",fontWeight:700,background:"#38ef7d15",padding:"3px 8px",borderRadius:6}}>FREE</span>:<span style={{fontSize:10,color:"#8CC8FF",fontWeight:600,background:"#667eea20",padding:"3px 8px",borderRadius:6}}>PRO</span>)}
         </div>
-        <button onClick={()=>{if(!tryFeatureAccess("foodscan","AI Food Scanner"))return;openCameraForScan("food")}} disabled={scanLoading} style={{display:"block",width:"100%",background:"linear-gradient(135deg,#667eea,#764ba2)",borderRadius:10,padding:"12px 16px",textAlign:"center",cursor:"pointer",border:"none"}}>
-          <span style={{color:"#fff",fontSize:13,fontWeight:700}}>{scanLoading?"Analyzing...":"\u{1F4F8} Scan Your Food"}</span>
+        <button onClick={()=>{if(!tryFeatureAccess("foodscan","AI Food Scanner"))return;openCameraForScan("food")}} disabled={scanLoading} style={{display:"block",width:"100%",background:"#FF6B35",borderRadius:10,padding:"12px 16px",textAlign:"center",cursor:"pointer",border:"none"}}>
+          <span style={{color:"#1B0D06",fontSize:13,fontWeight:700}}>{scanLoading?"Analyzing...":"\u{1F4F8} Scan Your Food"}</span>
         </button>
         {/* Hidden file input for browser fallback */}
         <input id="food-camera-input" type="file" accept="image/*" capture="environment" onChange={e=>{if(e.target.files[0])scanFood(e.target.files[0])}} style={{display:"none"}}/>
-        {scanResult&&!scanResult.error&&<div style={{marginTop:12,background:"#1A1A2E",borderRadius:12,padding:14,border:"1px solid #667eea30"}}>
+        {scanResult&&!scanResult.error&&<div style={{marginTop:12,background:"#211E27",borderRadius:12,padding:14,border:"1px solid #667eea30"}}>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
             <div>
-              <p style={{fontSize:15,fontWeight:700,color:"#fff"}}>{scanResult.name}</p>
-              <p style={{fontSize:11,color:"#b0b0b8"}}>{scanResult.portion} · P:{scanResult.protein}g C:{scanResult.carbs}g F:{scanResult.fat}g</p>
+              <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE"}}>{scanResult.name}</p>
+              <p style={{fontSize:11,color:"#B4AEB8"}}>{scanResult.portion} · P:{scanResult.protein}g C:{scanResult.carbs}g F:{scanResult.fat}g</p>
             </div>
-            <span style={{fontSize:18,fontWeight:800,color:"#667eea"}}>{scanResult.cal} kcal</span>
+            <span style={{fontSize:18,fontWeight:800,color:"#8CC8FF"}}>{scanResult.cal} kcal</span>
           </div>
           <button onClick={()=>{addFood({name:scanResult.name,cal:scanResult.cal,protein:scanResult.protein,carbs:scanResult.carbs,fat:scanResult.fat,region:"AI Scan"});setScanResult(null)}} style={{...BP,width:"100%",fontSize:13,padding:"10px"}}>{"\u2705"} Add to Food Log</button>
         </div>}
@@ -1965,24 +2015,24 @@ export default function App(){
     </div>
 
     {/* AI Food Calculator (text input) — Pro with 1 free/week */}
-    <div style={{background:"linear-gradient(135deg,#38ef7d,#11998e)",borderRadius:16,padding:2,marginBottom:14}}>
-      <div style={{background:"#0e0e18",borderRadius:14,padding:14}}>
+    <div style={{background:"rgba(255,255,255,0.1)",borderRadius:16,padding:2,marginBottom:14}}>
+      <div style={{background:"#16141B",borderRadius:14,padding:14}}>
         <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}>
-          <div><p style={{fontSize:14,fontWeight:700,color:"#fff"}}>{"\u270F\uFE0F"} AI Food Calculator</p><p style={{fontSize:11,color:"#b0b0b8"}}>{!isPro?"1 free calc/week \u2022 Pro: unlimited":"Type food + quantity, AI gives calories"}</p></div>
-          {!isPro&&(checkFreeWeeklyAccess("foodtext").allowed?<span style={{fontSize:10,color:"#38ef7d",fontWeight:700,background:"#38ef7d15",padding:"3px 8px",borderRadius:6}}>FREE</span>:<span style={{fontSize:10,color:"#38ef7d",fontWeight:600,background:"#38ef7d20",padding:"3px 8px",borderRadius:6}}>PRO</span>)}
+          <div><p style={{fontSize:14,fontWeight:700,color:"#F5F2EE"}}>{"\u270F\uFE0F"} AI Food Calculator</p><p style={{fontSize:11,color:"#B4AEB8"}}>{!isPro?"1 free calc/week \u2022 Pro: unlimited":"Type food + quantity, AI gives calories"}</p></div>
+          {!isPro&&(checkFreeWeeklyAccess("foodtext").allowed?<span style={{fontSize:10,color:"#7BD88F",fontWeight:700,background:"#38ef7d15",padding:"3px 8px",borderRadius:6}}>FREE</span>:<span style={{fontSize:10,color:"#7BD88F",fontWeight:600,background:"#38ef7d20",padding:"3px 8px",borderRadius:6}}>PRO</span>)}
         </div>
-        <input value={textFoodName} onChange={e=>setTextFoodName(e.target.value)} placeholder="Food name (e.g. dal rice, biryani, chapati)" style={{width:"100%",background:"#1A1A2E",border:"1px solid #ffffff15",borderRadius:10,padding:"10px 12px",color:"#fff",fontSize:13,marginBottom:8}}/>
-        <input value={textFoodQty} onChange={e=>setTextFoodQty(e.target.value)} placeholder="Quantity (e.g. 1 plate, 2 rotis, 100g)" style={{width:"100%",background:"#1A1A2E",border:"1px solid #ffffff15",borderRadius:10,padding:"10px 12px",color:"#fff",fontSize:13,marginBottom:10}}/>
-        <button onClick={analyzeFoodText} disabled={textFoodLoading||!textFoodName.trim()} style={{display:"block",width:"100%",background:"linear-gradient(135deg,#38ef7d,#11998e)",borderRadius:10,padding:"12px 16px",textAlign:"center",cursor:textFoodName.trim()?"pointer":"default",border:"none",opacity:textFoodName.trim()?1:.5}}>
-          <span style={{color:"#0A0A0F",fontSize:13,fontWeight:700}}>{textFoodLoading?"Calculating...":"\u{1F9E0} Calculate Calories"}</span>
+        <input value={textFoodName} onChange={e=>setTextFoodName(e.target.value)} placeholder="Food name (e.g. dal rice, biryani, chapati)" style={{width:"100%",background:"#211E27",border:"1px solid rgba(255,255,255,0.08)",borderRadius:10,padding:"10px 12px",color:"#F5F2EE",fontSize:13,marginBottom:8}}/>
+        <input value={textFoodQty} onChange={e=>setTextFoodQty(e.target.value)} placeholder="Quantity (e.g. 1 plate, 2 rotis, 100g)" style={{width:"100%",background:"#211E27",border:"1px solid rgba(255,255,255,0.08)",borderRadius:10,padding:"10px 12px",color:"#F5F2EE",fontSize:13,marginBottom:10}}/>
+        <button onClick={analyzeFoodText} disabled={textFoodLoading||!textFoodName.trim()} style={{display:"block",width:"100%",background:"#FF6B35",borderRadius:10,padding:"12px 16px",textAlign:"center",cursor:textFoodName.trim()?"pointer":"default",border:"none",opacity:textFoodName.trim()?1:.5}}>
+          <span style={{color:"#1B0D06",fontSize:13,fontWeight:700}}>{textFoodLoading?"Calculating...":"\u{1F9E0} Calculate Calories"}</span>
         </button>
-        {textFoodResult&&!textFoodResult.error&&<div style={{marginTop:12,background:"#1A1A2E",borderRadius:12,padding:14,border:"1px solid #38ef7d30"}}>
+        {textFoodResult&&!textFoodResult.error&&<div style={{marginTop:12,background:"#211E27",borderRadius:12,padding:14,border:"1px solid #38ef7d30"}}>
           <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}>
             <div>
-              <p style={{fontSize:15,fontWeight:700,color:"#fff"}}>{textFoodResult.name}</p>
-              <p style={{fontSize:11,color:"#b0b0b8"}}>{textFoodResult.portion} \u00B7 P:{textFoodResult.protein}g C:{textFoodResult.carbs}g F:{textFoodResult.fat}g</p>
+              <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE"}}>{textFoodResult.name}</p>
+              <p style={{fontSize:11,color:"#B4AEB8"}}>{textFoodResult.portion} \u00B7 P:{textFoodResult.protein}g C:{textFoodResult.carbs}g F:{textFoodResult.fat}g</p>
             </div>
-            <span style={{fontSize:18,fontWeight:800,color:"#38ef7d"}}>{textFoodResult.cal} kcal</span>
+            <span style={{fontSize:18,fontWeight:800,color:"#7BD88F"}}>{textFoodResult.cal} kcal</span>
           </div>
           <button onClick={()=>{addFood({name:textFoodResult.name,cal:textFoodResult.cal,protein:textFoodResult.protein,carbs:textFoodResult.carbs,fat:textFoodResult.fat,region:"AI Calc"});setTextFoodResult(null);setTextFoodName("");setTextFoodQty("")}} style={{...BP,width:"100%",fontSize:13,padding:"10px"}}>{"\u2705"} Add to Food Log</button>
         </div>}
@@ -1991,8 +2041,8 @@ export default function App(){
     </div>
 
     {/* Manual Food Entry */}
-    <div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:14,border:"1px solid #ffffff08"}}>
-      <p style={{fontSize:14,fontWeight:700,color:"#fff",marginBottom:10}}>{"\u270D\uFE0F"} Add Food Manually</p>
+    <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:14,border:"1px solid rgba(255,255,255,0.06)"}}>
+      <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:10}}>{"\u270D\uFE0F"} Add Food Manually</p>
       <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:6,marginBottom:8}}>
         <input value={manualFood.name} onChange={e=>setManualFood(f=>({...f,name:e.target.value}))} placeholder="Food name" type="text" style={{...IS,fontSize:13,padding:"8px 10px"}} />
         <input value={manualFood.cuisine} onChange={e=>setManualFood(f=>({...f,cuisine:e.target.value}))} placeholder="Cuisine (optional)" type="text" style={{...IS,fontSize:13,padding:"8px 10px"}} />
@@ -2006,127 +2056,239 @@ export default function App(){
 
     {/* Search Database */}
     <div style={{position:"relative",marginBottom:12}}><span style={{position:"absolute",left:14,top:"50%",transform:"translateY(-50%)",fontSize:16}}>{"\u{1F50D}"}</span><input value={fs} onChange={e=>setFs(e.target.value)} placeholder="Search 200+ foods, region..." style={{...IS,paddingLeft:40}}/></div>
-    <div style={{display:"flex",gap:6,overflowX:"auto",paddingBottom:8,marginBottom:14}}>{cats.map(c=><button key={c} onClick={()=>setFc(c)} style={{background:fc===c?"#FF6B35":"#1A1A2E",border:"none",borderRadius:10,padding:"6px 14px",color:fc===c?"#fff":"#b0b0b8",fontSize:12,fontWeight:600,cursor:"pointer",whiteSpace:"nowrap",flexShrink:0}}>{c==="all"?"All":c[0].toUpperCase()+c.slice(1)}</button>)}</div>
-    <div style={{maxHeight:300,overflowY:"auto"}}>{ff.slice(0,30).map((f,i)=><div key={i} style={{background:"#12121A",border:"1px solid #ffffff08",borderRadius:12,padding:12,marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}><div style={{flex:1,minWidth:0}}><p style={{fontSize:14,fontWeight:600,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name}</p><p style={{fontSize:11,color:"#b0b0b8",marginTop:2}}>{f.region} · P:{f.protein}g C:{f.carbs}g F:{f.fat}g</p></div><div style={{display:"flex",alignItems:"center",gap:10,flexShrink:0}}><span style={{fontSize:14,fontWeight:700,color:"#FF6B35"}}>{f.cal}</span><button onClick={()=>addFood(f)} style={{background:"linear-gradient(135deg,#FF6B35,#E94560)",border:"none",borderRadius:8,width:32,height:32,color:"#fff",fontSize:16,fontWeight:700,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>+</button></div></div>)}{ff.length===0&&<p style={{textAlign:"center",color:"#9a9aa2",padding:32,fontSize:14}}>No foods found</p>}</div>
-    {tl.length>0&&<div style={{marginTop:20}}><h3 style={{fontSize:15,fontWeight:700,color:"#fff",marginBottom:10}}>Today's Log ({tl.length})</h3>{tl.slice(0,10).map((f,i)=><div key={f.id||i} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #ffffff08"}}><span style={{fontSize:13,color:"#ccc"}}>{f.name}</span><span style={{fontSize:13,color:"#FF6B35",fontWeight:600}}>{f.cal} kcal</span></div>)}</div>}
+    <div style={{display:"flex",gap:6,overflowX:"auto",paddingBottom:8,marginBottom:14}}>{cats.map(c=><button key={c} onClick={()=>setFc(c)} style={{background:fc===c?"#FF6B35":"#211E27",border:"none",borderRadius:10,padding:"6px 14px",color:fc===c?"#fff":"#B4AEB8",fontSize:12,fontWeight:600,cursor:"pointer",whiteSpace:"nowrap",flexShrink:0}}>{c==="all"?"All":c[0].toUpperCase()+c.slice(1)}</button>)}</div>
+    <div style={{maxHeight:300,overflowY:"auto"}}>{ff.slice(0,30).map((f,i)=><div key={i} style={{background:"#16141B",border:"1px solid rgba(255,255,255,0.06)",borderRadius:12,padding:12,marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}><div style={{flex:1,minWidth:0}}><p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name}</p><p style={{fontSize:11,color:"#B4AEB8",marginTop:2}}>{f.region} · P:{f.protein}g C:{f.carbs}g F:{f.fat}g</p></div><div style={{display:"flex",alignItems:"center",gap:10,flexShrink:0}}><span style={{fontSize:14,fontWeight:700,color:"#FF6B35"}}>{f.cal}</span><button onClick={()=>addFood(f)} style={{background:"#FF6B35",border:"none",borderRadius:8,width:32,height:32,color:"#1B0D06",fontSize:16,fontWeight:700,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>+</button></div></div>)}{ff.length===0&&<p style={{textAlign:"center",color:"#B4AEB8",padding:32,fontSize:14}}>No foods found</p>}</div>
+    {tl.length>0&&<div style={{marginTop:20}}><h3 style={{fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:10}}>Today's Log ({tl.length})</h3>{tl.slice(0,10).map((f,i)=><div key={f.id||i} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid rgba(255,255,255,0.06)"}}><span style={{fontSize:13,color:"#B4AEB8"}}>{f.name}</span><span style={{fontSize:13,color:"#FF6B35",fontWeight:600}}>{f.cal} kcal</span></div>)}</div>}
   </div>};
 
   // ── ACTIVITY TRACKER — Sensors Enabled ──
-  const Activity=()=>{const sl=u.sleepLog||[];const totalSteps=(u.steps||0)+liveSteps;
-  return <div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1}}>
-    <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:20}}><button onClick={()=>{if(pedoActive)stopPedometer();if(runActive)stopRun();setTab("home")}} style={BB}>{"\u2190"}</button><h1 style={{fontSize:22,fontWeight:800,color:"#fff"}}>Activity Tracker</h1></div>
-    
-    <div style={{display:"flex",gap:6,marginBottom:20}}>{[["walk","\u{1F6B6} Walk"],["run","\u{1F3C3} Run"],["sleep","\u{1F634} Sleep"]].map(([id,label])=><button key={id} onClick={()=>setAt(id)} style={{flex:1,background:at===id?(id==="walk"?"#38ef7d":id==="run"?"#FF6B35":"#667eea"):"#1A1A2E",border:"none",borderRadius:12,padding:"10px 4px",color:at===id?(id==="sleep"?"#fff":"#0A0A0F"):"#b0b0b8",fontSize:13,fontWeight:700,cursor:"pointer"}}>{label}</button>)}</div>
+  // ── ACTIVITY — v1.4.0 "living flame" redesign + phone step counting + locked-screen runs ──
+  const Activity=()=>{
+    const sl=u.sleepLog||[];
+    const nativeHC=hasHC();
+    const nativeBg=hasBgRun();
+    const oldNative=!!window.ReactNativeWebView&&!nativeHC;
+    const totalSteps=(u.steps||0)+liveSteps;
+    const goal=u.stepsGoal||10000;
+    const SURF={background:"#16141B",border:"1px solid rgba(255,255,255,0.08)"};
+    const glow=(rgb)=>({background:`radial-gradient(circle at 85% 0%, rgba(${rgb},0.26), rgba(${rgb},0) 62%), #16141B`,border:"1px solid rgba(255,255,255,0.08)"});
+    const TABS=[["walk","Walk","#FF6B35"],["run","Run","#FFB84D"],["sleep","Sleep","#8CC8FF"]];
+    const lbl={fontSize:12,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8",textTransform:"uppercase"};
+    const big={fontSize:56,lineHeight:"60px",fontWeight:800,letterSpacing:-2,color:"#F5F2EE"};
+    const stat=(v,l)=><div style={{flex:1,textAlign:"center"}}><p style={{fontSize:18,fontWeight:700,color:"#F5F2EE"}}>{v}</p><p style={{fontSize:12,color:"#B4AEB8",marginTop:2}}>{l}</p></div>;
+    const btn=(bg)=>({width:"100%",minHeight:52,border:"none",borderRadius:16,background:bg,color:"#1B0D06",fontSize:15,fontWeight:700,cursor:"pointer",fontFamily:"inherit"});
+    const ghost={width:"100%",minHeight:48,borderRadius:16,background:"transparent",border:"1px solid rgba(255,255,255,0.14)",color:"#F5F2EE",fontSize:14,fontWeight:600,cursor:"pointer",fontFamily:"inherit"};
+    const chip=(c)=>({minHeight:40,padding:"0 16px",borderRadius:20,background:"#211E27",border:"1px solid rgba(255,255,255,0.08)",color:c,fontSize:13,fontWeight:600,cursor:"pointer",fontFamily:"inherit"});
+    const inp={flex:1,minWidth:0,minHeight:48,borderRadius:14,background:"#211E27",border:"1px solid rgba(255,255,255,0.1)",color:"#F5F2EE",fontSize:15,padding:"0 14px",outline:"none",fontFamily:"inherit"};
+    const addBtn=(ok,c)=>({minWidth:88,minHeight:48,border:"none",borderRadius:14,background:ok?c:"#211E27",color:ok?"#1B0D06":"#8F8894",fontSize:14,fontWeight:700,cursor:ok?"pointer":"default",fontFamily:"inherit"});
+    const dot=(c,anim)=><span aria-hidden="true" className={anim?"fs-anim":""} style={{display:"inline-block",width:8,height:8,borderRadius:4,background:c,marginRight:8,animation:anim?"ember 1.6s ease-in-out infinite":"none"}}/>;
+    const R=64,CIRC=2*Math.PI*R,pct=Math.min(totalSteps/goal,1);
+    const leave=()=>{if(pedoActive)stopPedometer();if(runActive&&!nativeBg)stopRun();setTab("home")};
+    const icon=(id,c)=>id==="walk"?<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style={{fill:"none",stroke:c,strokeWidth:2,strokeLinecap:"round",strokeLinejoin:"round"}}><circle cx="13" cy="4" r="2"/><path d="M10 21l2-6 3 3v3M8 12l2-4 4 1 2 3 2 1M10 8l-2 4"/></svg>:id==="run"?<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style={{fill:"none",stroke:c,strokeWidth:2,strokeLinecap:"round",strokeLinejoin:"round"}}><circle cx="15" cy="4" r="2"/><path d="M6 20l4-5 3 2 1 4M8 10l3-3 4 2 2 3h3M11 7l-1 5"/></svg>:<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style={{fill:"none",stroke:c,strokeWidth:2,strokeLinecap:"round",strokeLinejoin:"round"}}><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></svg>;
 
-    {/* WALK — Accelerometer Pedometer */}
-    {at==="walk"&&<div>
-      <div style={{background:"linear-gradient(135deg,#11998e,#38ef7d)",borderRadius:20,padding:24,marginBottom:16,textAlign:"center",position:"relative",overflow:"hidden"}}><div style={{position:"absolute",top:-20,right:-20,fontSize:80,opacity:.15}}>{"\u{1F6B6}"}</div><p style={{fontSize:11,color:"#000000aa",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>Today's Steps</p><div style={{fontSize:52,fontWeight:900,color:"#0A0A0F"}}>{totalSteps.toLocaleString()}</div><p style={{fontSize:14,color:"#0A0A0F99",marginBottom:12}}>Goal: 10,000</p><div style={{background:"#00000020",borderRadius:8,height:10,overflow:"hidden",maxWidth:260,margin:"0 auto"}}><div style={{width:`${Math.min((totalSteps/1e4)*100,100)}%`,height:"100%",background:"#0A0A0F",borderRadius:8}}/></div><p style={{fontSize:12,color:"#0A0A0F88",marginTop:8}}>{"\u2248"} {(totalSteps*.000762).toFixed(1)} km · {"\u2248"} {Math.round(totalSteps*.04)} kcal</p>
-      {pedoActive&&<div style={{marginTop:12,background:"#00000020",borderRadius:10,padding:8}}><p style={{fontSize:12,color:"#0A0A0F",fontWeight:700}}>{"\u{1F7E2}"} Counting live... {liveSteps} new steps</p><p style={{fontSize:10,color:"#0A0A0Faa",marginTop:2}}>{"\u{1F4F1}"} Keep app open. Screen will stay on automatically.</p><p style={{fontSize:10,color:"#0A0A0Faa",marginTop:2}}>Steps show after about 6 steps of steady walking.</p></div>}
+    return <div className="screen-wrap" style={{padding:"0 20px",position:"relative",zIndex:1}}>
+      {/* Header */}
+      <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,minHeight:48}}>
+        <button onClick={leave} aria-label="Back to home" style={{...SURF,width:44,height:44,borderRadius:22,display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}}>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style={{fill:"none",stroke:"#F5F2EE",strokeWidth:2,strokeLinecap:"round",strokeLinejoin:"round"}}><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <h1 style={{fontSize:22,fontWeight:700,color:"#F5F2EE"}}>Activity</h1>
       </div>
-      {/* Auto step counter */}
-      <div style={{marginBottom:16}}>
-        {!pedoActive?<button onClick={startPedometer} style={{...BP,width:"100%",background:"linear-gradient(135deg,#11998e,#38ef7d)",color:"#0A0A0F",fontSize:14,padding:"14px"}}>{"\u{1F6B6}"} Start Step Counter (Auto)</button>
-        :<button onClick={stopPedometer} style={{...BP,width:"100%",background:"#E94560",fontSize:14,padding:"14px"}}>{"\u23F9"} Stop & Save {liveSteps} Steps</button>}
-        <p style={{fontSize:11,color:"#9a9aa2",marginTop:6,textAlign:"center"}}>Uses your phone's motion sensor to count steps automatically</p>
-      </div>
-      {/* Manual add */}
-      <p style={{fontSize:13,color:"#aaa",marginBottom:8}}>Or add manually:</p>
-      <div style={{display:"flex",gap:8,marginBottom:14}}><input type="text" inputMode="numeric" pattern="[0-9]*" value={si} onChange={e=>setSi(e.target.value)} placeholder="Steps" style={{...IS,flex:1}}/><button onClick={()=>{if(si>0){logAct("walk",si);setSi("")}}} disabled={!si||si<=0} style={{...BP,opacity:si>0?1:.4,padding:"12px 20px"}}>+ Add</button></div>
-      <div style={{display:"flex",flexWrap:"wrap",gap:6}}>{[1e3,2e3,5e3,8e3,1e4].map(v=><button key={v} onClick={()=>logAct("walk",v)} style={{background:"#1A1A2E",border:"1px solid #ffffff15",borderRadius:10,padding:"8px 14px",color:"#38ef7d",fontSize:12,fontWeight:600,cursor:"pointer"}}>{v.toLocaleString()}</button>)}</div>
-    </div>}
 
-    {/* RUN — GPS Tracker */}
-    {at==="run"&&<div>
-      <div style={{background:"linear-gradient(135deg,#FF6B35,#E94560)",borderRadius:20,padding:24,marginBottom:16,textAlign:"center",position:"relative",overflow:"hidden"}}><div style={{position:"absolute",top:-20,right:-20,fontSize:80,opacity:.15}}>{"\u{1F3C3}"}</div>
-      {runActive?<><p style={{fontSize:11,color:"#ffffffaa",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>{"\u{1F7E2}"} Run in Progress</p><div style={{fontSize:52,fontWeight:900,color:"#fff"}}>{runDist.toFixed(2)}</div><p style={{fontSize:16,color:"#ffffffcc"}}>km</p><div style={{display:"flex",justifyContent:"center",gap:20,marginTop:10}}><div><span style={{fontSize:11,color:"#ffffffaa"}}>Time</span><p style={{fontSize:18,fontWeight:700,color:"#fff"}}>{fmtTime(runTime)}</p></div><div><span style={{fontSize:11,color:"#ffffffaa"}}>Pace</span><p style={{fontSize:18,fontWeight:700,color:"#fff"}}>{runDist>=0.1?(runTime/60/runDist).toFixed(1)+" min/km":"--"}</p></div><div><span style={{fontSize:11,color:"#ffffffaa"}}>Calories</span><p style={{fontSize:18,fontWeight:700,color:"#fff"}}>{Math.round(runDist*62)}</p></div></div><p style={{fontSize:11,color:"#ffffffaa",marginTop:10}}>{"\u{1F4F1}"} Keep app open & screen on</p></>
-      :<><p style={{fontSize:11,color:"#ffffffaa",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>Total Distance</p><div style={{fontSize:52,fontWeight:900,color:"#fff"}}>{(u.runKm||0).toFixed(1)}</div><p style={{fontSize:16,color:"#ffffffcc"}}>km</p><p style={{fontSize:12,color:"#ffffffaa",marginTop:8}}>{"\u2248"} {Math.round((u.runKm||0)*62)} kcal burned</p></>}
+      {/* Tabs */}
+      <div role="tablist" style={{...SURF,display:"flex",gap:4,padding:4,borderRadius:18,marginBottom:16}}>
+        {TABS.map(([id,label,c])=><button key={id} role="tab" aria-selected={at===id} onClick={()=>setAt(id)} style={{flex:1,minHeight:44,display:"flex",alignItems:"center",justifyContent:"center",gap:6,border:"none",borderRadius:14,background:at===id?c:"transparent",color:at===id?"#1B0D06":"#B4AEB8",fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>{icon(id,at===id?"#1B0D06":"#8F8894")}{label}</button>)}
       </div>
-      {/* GPS run tracker */}
-      <div style={{marginBottom:16}}>
-        {!runActive?<button onClick={startRun} style={{...BP,width:"100%",background:"linear-gradient(135deg,#FF6B35,#E94560)",fontSize:14,padding:"14px"}}>{"\u{1F3C3}"} Start Run (GPS Tracking)</button>
-        :<button onClick={stopRun} style={{...BP,width:"100%",background:"#E94560",fontSize:14,padding:"14px"}}>{"\u23F9"} Stop & Save Run ({runDist.toFixed(2)} km)</button>}
-        <p style={{fontSize:11,color:"#9a9aa2",marginTop:6,textAlign:"center"}}>Uses GPS to track your running distance in real-time</p>
-      </div>
-      <p style={{fontSize:13,color:"#aaa",marginBottom:8}}>Or add manually:</p>
-      <div style={{display:"flex",gap:8,marginBottom:14}}><input type="text" inputMode="decimal" pattern="[0-9.]*" value={rni} onChange={e=>setRni(e.target.value)} placeholder="km" style={{...IS,flex:1}}/><button onClick={()=>{if(rni>0){logAct("run",rni);setRni("")}}} disabled={!rni||rni<=0} style={{...BP,opacity:rni>0?1:.4,padding:"12px 20px"}}>+ Add</button></div>
-      <div style={{display:"flex",flexWrap:"wrap",gap:6}}>{[1,2,3,5,10].map(v=><button key={v} onClick={()=>logAct("run",v)} style={{background:"#1A1A2E",border:"1px solid #ffffff15",borderRadius:10,padding:"8px 14px",color:"#FF6B35",fontSize:12,fontWeight:600,cursor:"pointer"}}>{v} km</button>)}</div>
-    </div>}
 
-    {/* SLEEP — Manual with history */}
-    {at==="sleep"&&<div>
-      <div style={{background:"linear-gradient(135deg,#667eea,#764ba2)",borderRadius:20,padding:24,marginBottom:20,textAlign:"center",position:"relative",overflow:"hidden"}}><div style={{position:"absolute",top:-20,right:-20,fontSize:80,opacity:.15}}>{"\u{1F634}"}</div><p style={{fontSize:11,color:"#ffffffaa",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>Last Night</p><div style={{fontSize:52,fontWeight:900,color:"#fff"}}>{u.sleepHours||0}</div><p style={{fontSize:16,color:"#ffffffcc"}}>hours</p><p style={{fontSize:12,color:"#ffffffaa",marginTop:8}}>{(u.sleepHours||0)>=8?"\u2705 Goal met!":((8-(u.sleepHours||0)).toFixed(1)+"h short")}</p></div>
-      <div style={{display:"flex",gap:8,marginBottom:14}}><input type="text" inputMode="decimal" pattern="[0-9.]*" value={sli} onChange={e=>setSli(e.target.value)} placeholder="Hours slept" style={{...IS,flex:1}}/><button onClick={()=>{if(sli>0){logAct("sleep",sli);setSli("")}}} disabled={!sli||sli<=0} style={{...BP,opacity:sli>0?1:.4,padding:"12px 20px",background:"linear-gradient(135deg,#667eea,#764ba2)"}}>Log</button></div>
-      <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:20}}>{[4,5,6,7,8,9].map(v=><button key={v} onClick={()=>logAct("sleep",v)} style={{background:"#1A1A2E",border:"1px solid #ffffff15",borderRadius:10,padding:"8px 14px",color:"#667eea",fontSize:12,fontWeight:600,cursor:"pointer"}}>{v}h</button>)}</div>
-      {sl.length>0&&<div><h3 style={{fontSize:15,fontWeight:700,color:"#fff",marginBottom:10}}>Sleep History</h3><div style={{display:"flex",gap:6,alignItems:"flex-end",height:120,padding:"0 4px"}}>{sl.slice(0,7).reverse().map((s,i)=>{const pc=(s.value/12)*100;return <div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:4}}><span style={{fontSize:10,color:"#aaa"}}>{s.value}h</span><div style={{width:"100%",height:`${pc}%`,minHeight:8,background:s.value>=8?"linear-gradient(to top,#667eea,#764ba2)":"linear-gradient(to top,#E94560,#E9456080)",borderRadius:6}}/><span style={{fontSize:9,color:"#9a9aa2"}}>{new Date(s.date).toLocaleDateString([],{weekday:"short"})}</span></div>})}</div></div>}
-    </div>}
-    {(u.activityLog||[]).length>0&&<div style={{marginTop:24}}><h3 style={{fontSize:15,fontWeight:700,color:"#fff",marginBottom:10}}>Recent</h3>{(u.activityLog||[]).slice(0,8).map((a,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid #ffffff08"}}><div style={{display:"flex",gap:8,alignItems:"center"}}><span style={{fontSize:16}}>{a.type==="walk"?"\u{1F6B6}":a.type==="run"?"\u{1F3C3}":"\u{1F634}"}</span><span style={{fontSize:13,color:"#ccc"}}>{a.type==="walk"?Number(a.value).toLocaleString()+" steps":a.type==="run"?a.value+" km":a.value+"h sleep"}</span></div><span style={{fontSize:11,color:"#9a9aa2"}}>{new Date(a.date).toLocaleDateString()}</span></div>)}</div>}
-  </div>};
+      {/* ── WALK ── */}
+      {at==="walk"&&<div>
+        <div style={{...glow("255,107,53"),borderRadius:24,padding:"22px 18px",marginBottom:12,textAlign:"center"}}>
+          <p style={lbl}>Steps today</p>
+          <div style={{position:"relative",width:160,height:160,margin:"12px auto 6px"}}>
+            <svg viewBox="0 0 160 160" width="160" height="160" role="img" aria-label={`${totalSteps.toLocaleString()} of ${goal.toLocaleString()} steps`}>
+              <circle cx="80" cy="80" r={R} style={{fill:"none",stroke:"rgba(255,255,255,0.1)",strokeWidth:12}}/>
+              <circle cx="80" cy="80" r={R} transform="rotate(-90 80 80)" style={{fill:"none",stroke:"#FF6B35",strokeWidth:12,strokeLinecap:"round",strokeDasharray:`${Math.max(0.001,pct)*CIRC} ${CIRC}`,transition:"stroke-dasharray .6s ease"}}/>
+            </svg>
+            <div style={{position:"absolute",inset:0,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
+              <span style={{fontSize:34,fontWeight:800,letterSpacing:-1,color:"#F5F2EE"}}>{totalSteps.toLocaleString()}</span>
+              <span style={{fontSize:12,color:"#B4AEB8"}}>of {goal.toLocaleString()}</span>
+            </div>
+          </div>
+          <div style={{display:"flex",marginTop:8}}>{stat((totalSteps*0.00075).toFixed(2)+" km","distance")}{stat(Math.round(totalSteps*0.04)+" kcal","burned")}{stat(Math.round(pct*100)+"%","of goal")}</div>
+        </div>
+
+        {/* Step source */}
+        {nativeHC&&hc.granted&&<div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
+          <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE",display:"flex",alignItems:"center"}}>{dot("#7BD88F",false)}Phone step counting is on</p>
+          <p style={{fontSize:13,lineHeight:"19px",color:"#B4AEB8",marginTop:6}}>Your phone counts every step all day, even when FitStreak is closed or the screen is locked. Phone total today: {(hc.steps||0).toLocaleString()} steps.</p>
+          <div style={{display:"flex",gap:8,marginTop:12}}>
+            <button onClick={()=>nativeSend({type:"hcReadSteps"})} style={{...ghost,minHeight:44}}>Refresh now</button>
+            <button onClick={()=>nativeSend({type:"hcOpenSettings"})} style={{...ghost,minHeight:44}}>Permissions</button>
+          </div>
+        </div>}
+        {nativeHC&&!hc.granted&&<div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
+          <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE"}}>Count steps all day, even when locked</p>
+          <p style={{fontSize:13,lineHeight:"19px",color:"#B4AEB8",margin:"6px 0 12px"}}>{hc.checked&&!hc.available?"Your phone needs the free Health Connect app from Google. Tap below to install it, then come back here.":"FitStreak reads your step count from Health Connect, Android's built-in step counter. You only need to allow it once."}</p>
+          <button onClick={connectHC} style={btn("#FF6B35")}>{hc.checked&&!hc.available?"Install Health Connect":"Turn on phone step counting"}</button>
+        </div>}
+
+        {/* In-app counter: only when phone counting is not on */}
+        {!(nativeHC&&hc.granted)&&<div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
+          {pedoActive?<>
+            <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE",display:"flex",alignItems:"center"}}>{dot("#FF6B35",true)}Counting: {liveSteps} new steps</p>
+            <p style={{fontSize:13,lineHeight:"19px",color:"#B4AEB8",margin:"6px 0 12px"}}>Keep FitStreak open while you walk. Steps appear after about 6 steady steps.</p>
+            <button onClick={stopPedometer} style={ghost}>Stop and save {liveSteps} steps</button>
+          </>:<>
+            <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE"}}>Count with this screen open</p>
+            <p style={{fontSize:13,lineHeight:"19px",color:"#B4AEB8",margin:"6px 0 12px"}}>{oldNative?"Works while FitStreak stays open. Update FitStreak from the Play Store to count steps with the screen locked.":"Works while FitStreak stays open on your screen."}</p>
+            <button onClick={startPedometer} style={nativeHC?ghost:btn("#FF6B35")}>Start step counter</button>
+          </>}
+        </div>}
+
+        {/* Manual add */}
+        <div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
+          <p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",marginBottom:10}}>Add steps yourself</p>
+          <div style={{display:"flex",gap:8,marginBottom:10}}>
+            <input type="text" inputMode="numeric" pattern="[0-9]*" aria-label="Steps to add" value={si} onChange={e=>setSi(e.target.value)} placeholder="Steps" style={inp}/>
+            <button onClick={()=>{if(si>0){logAct("walk",si);setSi("")}}} disabled={!si||si<=0} style={addBtn(si>0,"#FF6B35")}>Add</button>
+          </div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:8}}>{[1e3,2e3,5e3,8e3,1e4].map(v=><button key={v} onClick={()=>logAct("walk",v)} style={chip("#FF6B35")}>+{v.toLocaleString()}</button>)}</div>
+        </div>
+      </div>}
+
+      {/* ── RUN ── */}
+      {at==="run"&&<div>
+        <div style={{...glow("255,184,77"),borderRadius:24,padding:"22px 18px",marginBottom:12,textAlign:"center"}}>
+          {runActive?<>
+            <p style={{...lbl,display:"flex",alignItems:"center",justifyContent:"center",color:"#FFB84D"}}>{dot("#FFB84D",true)}Run in progress</p>
+            <div style={{...big,marginTop:10}}>{runDist.toFixed(2)}</div>
+            <p style={{fontSize:14,color:"#B4AEB8"}}>km</p>
+            <div style={{display:"flex",marginTop:14}}>{stat(fmtTime(runTime),"time")}{stat(runDist>=0.1?(runTime/60/runDist).toFixed(1):"--","min per km")}{stat(Math.round(runDist*62),"kcal")}</div>
+            <p style={{fontSize:13,lineHeight:"19px",color:"#B4AEB8",marginTop:14}}>{nativeBg?"You can lock your phone. Distance keeps counting.":"Keep FitStreak open and the screen on."}</p>
+          </>:<>
+            <p style={lbl}>Run distance today</p>
+            <div style={{...big,marginTop:10}}>{(u.runKm||0).toFixed(2)}</div>
+            <p style={{fontSize:14,color:"#B4AEB8"}}>km</p>
+          </>}
+        </div>
+        <div style={{marginBottom:12}}>
+          {runStarting?<button disabled style={{...btn("#211E27"),color:"#B4AEB8"}}>Starting GPS...</button>
+          :!runActive?<button onClick={startRun} style={btn("#FFB84D")}>Start run with GPS</button>
+          :<button onClick={stopRun} style={btn("#FF6B35")}>Finish run and save</button>}
+          {!runActive&&!runStarting&&<p style={{fontSize:12,lineHeight:"18px",color:"#8F8894",marginTop:8,textAlign:"center"}}>{nativeBg?"When your phone asks, choose \"Allow all the time\" for location so the run keeps counting with the screen locked.":oldNative?"Update FitStreak from the Play Store to track runs with the screen locked.":"Go outside for a good GPS signal."}</p>}
+        </div>
+        <div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
+          <p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",marginBottom:10}}>Add a run yourself</p>
+          <div style={{display:"flex",gap:8,marginBottom:10}}>
+            <input type="text" inputMode="decimal" pattern="[0-9.]*" aria-label="Kilometres to add" value={rni} onChange={e=>setRni(e.target.value)} placeholder="km" style={inp}/>
+            <button onClick={()=>{if(rni>0){logAct("run",rni);setRni("")}}} disabled={!rni||rni<=0} style={addBtn(rni>0,"#FFB84D")}>Add</button>
+          </div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:8}}>{[1,2,3,5,10].map(v=><button key={v} onClick={()=>logAct("run",v)} style={chip("#FFB84D")}>+{v} km</button>)}</div>
+        </div>
+      </div>}
+
+      {/* ── SLEEP ── */}
+      {at==="sleep"&&<div>
+        <div style={{...glow("140,200,255"),borderRadius:24,padding:"22px 18px",marginBottom:12,textAlign:"center"}}>
+          <p style={lbl}>Last night</p>
+          <div style={{...big,marginTop:10}}>{u.sleepHours||0}</div>
+          <p style={{fontSize:14,color:"#B4AEB8"}}>hours</p>
+          <p style={{fontSize:13,fontWeight:600,color:(u.sleepHours||0)>=8?"#8CC8FF":"#B4AEB8",marginTop:10}}>{(u.sleepHours||0)>=8?"Goal met. Well rested.":((8-(u.sleepHours||0)).toFixed(1)+" h short of your 8 h goal")}</p>
+        </div>
+        <div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
+          <p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",marginBottom:10}}>How long did you sleep?</p>
+          <div style={{display:"flex",gap:8,marginBottom:10}}>
+            <input type="text" inputMode="decimal" pattern="[0-9.]*" aria-label="Hours slept" value={sli} onChange={e=>setSli(e.target.value)} placeholder="Hours" style={inp}/>
+            <button onClick={()=>{if(sli>0){logAct("sleep",sli);setSli("")}}} disabled={!sli||sli<=0} style={addBtn(sli>0,"#8CC8FF")}>Log</button>
+          </div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:8}}>{[5,6,7,8,9].map(v=><button key={v} onClick={()=>logAct("sleep",v)} style={chip("#8CC8FF")}>{v} h</button>)}</div>
+        </div>
+        {sl.length>0&&<div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
+          <p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",marginBottom:12}}>Last {Math.min(sl.length,7)} nights</p>
+          <div style={{display:"flex",gap:8,alignItems:"flex-end",height:130}}>{sl.slice(0,7).reverse().map((s,i)=>{const hgt=Math.max(8,Math.min(Number(s.value)/12,1)*96);return <div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"flex-end",gap:4,height:"100%"}}>
+            <span style={{fontSize:11,color:"#B4AEB8"}}>{s.value}h</span>
+            <div style={{width:"100%",maxWidth:28,height:hgt,borderRadius:8,background:Number(s.value)>=8?"#8CC8FF":"#3A3542"}}/>
+            <span style={{fontSize:11,color:"#8F8894"}}>{new Date(s.date).toLocaleDateString([],{weekday:"short"})}</span>
+          </div>})}</div>
+        </div>}
+      </div>}
+
+      {/* Recent */}
+      {(u.activityLog||[]).filter(a=>a.type!=="workout").length>0&&<div style={{...SURF,borderRadius:20,padding:"8px 16px",marginTop:4,marginBottom:12}}>
+        <p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",padding:"8px 0"}}>Recent</p>
+        {(u.activityLog||[]).filter(a=>a.type!=="workout").slice(0,8).map((a,i)=>{const c=a.type==="walk"?"#FF6B35":a.type==="run"?"#FFB84D":"#8CC8FF";return <div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",minHeight:44,borderTop:"1px solid rgba(255,255,255,0.06)"}}>
+          <div style={{display:"flex",gap:10,alignItems:"center"}}>{icon(a.type,c)}<span style={{fontSize:14,color:"#F5F2EE"}}>{a.type==="walk"?Number(a.value).toLocaleString()+" steps":a.type==="run"?a.value+" km":a.value+" h sleep"}</span></div>
+          <span style={{fontSize:12,color:"#8F8894"}}>{new Date(a.date).toLocaleDateString([],{day:"numeric",month:"short"})}</span>
+        </div>})}
+      </div>}
+      <div style={{height:12}}/>
+    </div>};
 
   // ── PRO TAB — AI FEATURES HUB ──
   const Pro=()=>{
     return <div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1}}>
       <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:20}}>
         <button onClick={()=>{setTab("home");setProView("home")}} style={BB}>{"\u2190"}</button>
-        <h1 style={{fontSize:22,fontWeight:800,color:"#fff"}}>FitStreak Pro {isPro?"\u{1F451}":"\u{1F512}"}</h1>
+        <h1 style={{fontSize:22,fontWeight:800,color:"#F5F2EE"}}>FitStreak Pro {isPro?"\u{1F451}":"\u{1F512}"}</h1>
       </div>
       
       {/* Expired / Never had Pro */}
-      {proStatus.tier==="expired" && <div style={{background:"linear-gradient(135deg,#FF6B35,#E94560)",borderRadius:18,padding:20,marginBottom:18,position:"relative",overflow:"hidden"}}>
-        <div style={{position:"absolute",top:-20,right:-20,fontSize:80,opacity:.15}}>{"\u{1F451}"}</div>
+      {proStatus.tier==="expired" && <div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:18,padding:20,marginBottom:18,position:"relative",overflow:"hidden"}}>
+        
         <p style={{fontSize:11,color:"#ffffffcc",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>Trial Expired</p>
-        <h2 style={{fontSize:22,fontWeight:900,color:"#fff",marginBottom:6}}>Continue with Pro</h2>
+        <h2 style={{fontSize:22,fontWeight:900,color:"#F5F2EE",marginBottom:6}}>Continue with Pro</h2>
         <p style={{fontSize:13,color:"#ffffffdd",marginBottom:14}}>Your 7-day trial ended. Subscribe to keep AI features.</p>
-        <button onClick={()=>{setPaywallFeature("Pro Plan");setShowPaywall(true)}} style={{background:"#fff",border:"none",borderRadius:12,padding:"12px 24px",color:"#FF6B35",fontSize:14,fontWeight:800,cursor:"pointer"}}>Subscribe Now {"\u2192"}</button>
+        <button onClick={()=>{setPaywallFeature("Pro Plan");setShowPaywall(true)}} style={{background:"#FF6B35",border:"none",borderRadius:12,padding:"12px 24px",color:"#1B0D06",fontSize:14,fontWeight:800,cursor:"pointer"}}>Subscribe Now {"\u2192"}</button>
       </div>}
       
       {/* Active Trial */}
-      {proStatus.tier==="trial" && <div style={{background:"linear-gradient(135deg,#667eea,#764ba2)",borderRadius:18,padding:18,marginBottom:18,textAlign:"center",position:"relative",overflow:"hidden"}}>
-        <div style={{position:"absolute",top:-20,right:-20,fontSize:80,opacity:.12}}>{"\u{1F381}"}</div>
+      {proStatus.tier==="trial" && <div style={{background:"radial-gradient(circle at 85% 0%, rgba(140,200,255,0.22), rgba(140,200,255,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:18,padding:18,marginBottom:18,textAlign:"center",position:"relative",overflow:"hidden"}}>
+        
         <p style={{fontSize:11,color:"#ffffffcc",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5}}>{"\u{1F381}"} Free Trial Active</p>
-        <p style={{fontSize:22,fontWeight:800,color:"#fff",marginTop:4}}>{trialDaysLeft} day{trialDaysLeft!==1?"s":""} remaining</p>
+        <p style={{fontSize:22,fontWeight:800,color:"#F5F2EE",marginTop:4}}>{trialDaysLeft} day{trialDaysLeft!==1?"s":""} remaining</p>
         <p style={{fontSize:12,color:"#ffffffcc",marginTop:4,marginBottom:12}}>All AI features unlocked. Subscribe before trial ends to keep access.</p>
-        <button onClick={()=>{setPaywallFeature("Pro Plan");setShowPaywall(true)}} style={{background:"#fff",border:"none",borderRadius:10,padding:"10px 20px",color:"#667eea",fontSize:13,fontWeight:800,cursor:"pointer"}}>{"Subscribe for \u20B9599/yr"}</button>
+        <button onClick={()=>{setPaywallFeature("Pro Plan");setShowPaywall(true)}} style={{background:"#8CC8FF",border:"none",borderRadius:12,padding:"12px 22px",color:"#0B0A0E",fontSize:14,fontWeight:800,cursor:"pointer"}}>{"Subscribe for \u20B9599/yr"}</button>
       </div>}
       
       {/* Paid Subscriber */}
-      {proStatus.tier==="paid" && <div style={{background:"linear-gradient(135deg,#38ef7d,#11998e)",borderRadius:18,padding:18,marginBottom:18,textAlign:"center"}}>
-        <p style={{fontSize:12,color:"#0A0A0Faa",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5}}>{"\u{1F451}"} {proStatus.grandfathered?"Founding Member":"Pro Member"}</p>
-        <p style={{fontSize:18,fontWeight:800,color:"#0A0A0F",marginTop:4}}>All features unlocked</p>
-        {proStatus.grandfathered&&<p style={{fontSize:11,color:"#0A0A0Faa",marginTop:4}}>Lifetime access \u2014 thanks for being an early supporter!</p>}
+      {proStatus.tier==="paid" && <div style={{background:"radial-gradient(circle at 85% 0%, rgba(123,216,143,0.22), rgba(123,216,143,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:18,padding:18,marginBottom:18,textAlign:"center"}}>
+        <p style={{fontSize:12,color:"#B4AEB8",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5}}>{"\u{1F451}"} {proStatus.grandfathered?"Founding Member":"Pro Member"}</p>
+        <p style={{fontSize:18,fontWeight:800,color:"#F5F2EE",marginTop:4}}>All features unlocked</p>
+        {proStatus.grandfathered&&<p style={{fontSize:11,color:"#B4AEB8",marginTop:4}}>Lifetime access – thanks for being an early supporter!</p>}
       </div>}
 
       {proView==="home" && <div>
         {/* Feature Grid */}
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:18}}>
-          <button onClick={()=>{if(requirePro("AI Coach"))setProView("chat")}} style={{background:"#12121A",border:"1px solid #667eea30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
+          <button onClick={()=>{if(requirePro("AI Coach"))setProView("chat")}} style={{background:"#16141B",border:"1px solid #667eea30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
             <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4AC}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#fff",marginBottom:2}}>AI Coach</p>
-            <p style={{fontSize:11,color:"#b0b0b8"}}>Ask anything about fitness</p>
+            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>AI Coach</p>
+            <p style={{fontSize:11,color:"#B4AEB8"}}>Ask anything about fitness</p>
           </button>
-          <button onClick={()=>{if(requirePro("Daily Report"))setProView("daily")}} style={{background:"#12121A",border:"1px solid #FF6B3530",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
+          <button onClick={()=>{if(requirePro("Daily Report"))setProView("daily")}} style={{background:"#16141B",border:"1px solid #FF6B3530",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
             <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4CA}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#fff",marginBottom:2}}>Daily Report</p>
-            <p style={{fontSize:11,color:"#b0b0b8"}}>AI analysis of your day</p>
+            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Daily Report</p>
+            <p style={{fontSize:11,color:"#B4AEB8"}}>AI analysis of your day</p>
           </button>
-          <button onClick={()=>{if(requirePro("Weekly Report"))setProView("weekly")}} style={{background:"#12121A",border:"1px solid #38ef7d30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
+          <button onClick={()=>{if(requirePro("Weekly Report"))setProView("weekly")}} style={{background:"#16141B",border:"1px solid #38ef7d30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
             <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4C8}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#fff",marginBottom:2}}>Weekly Report</p>
-            <p style={{fontSize:11,color:"#b0b0b8"}}>Track weekly progress</p>
+            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Weekly Report</p>
+            <p style={{fontSize:11,color:"#B4AEB8"}}>Track weekly progress</p>
           </button>
-          <button onClick={()=>{if(requirePro("Body Tracking"))setProView("body")}} style={{background:"#12121A",border:"1px solid #f093fb30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
+          <button onClick={()=>{if(requirePro("Body Tracking"))setProView("body")}} style={{background:"#16141B",border:"1px solid #f093fb30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
             <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4AA}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#fff",marginBottom:2}}>Body Stats</p>
-            <p style={{fontSize:11,color:"#b0b0b8"}}>Heart rate & measurements</p>
+            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Body Stats</p>
+            <p style={{fontSize:11,color:"#B4AEB8"}}>Heart rate & measurements</p>
           </button>
-          <button onClick={()=>{if(requirePro("Goal Tracker"))setProView("goal")}} style={{background:"#12121A",border:"1px solid #FFD70030",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
+          <button onClick={()=>{if(requirePro("Goal Tracker"))setProView("goal")}} style={{background:"#16141B",border:"1px solid #FFD70030",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
             <div style={{fontSize:28,marginBottom:8}}>{"\u{1F3AF}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#fff",marginBottom:2}}>Goal Tracker</p>
-            <p style={{fontSize:11,color:"#b0b0b8"}}>Set & achieve targets</p>
+            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Goal Tracker</p>
+            <p style={{fontSize:11,color:"#B4AEB8"}}>Set & achieve targets</p>
           </button>
-          <button onClick={()=>{if(isPro)alert("You have 3 freeze tokens!");else{setPaywallFeature("Streak Freeze");setShowPaywall(true)}}} style={{background:"#12121A",border:"1px solid #11998e30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
+          <button onClick={()=>{if(isPro)alert("You have 3 freeze tokens!");else{setPaywallFeature("Streak Freeze");setShowPaywall(true)}}} style={{background:"#16141B",border:"1px solid #11998e30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
             <div style={{fontSize:28,marginBottom:8}}>{"\u{1F9CA}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#fff",marginBottom:2}}>Streak Freeze</p>
-            <p style={{fontSize:11,color:"#b0b0b8"}}>3 tokens/month</p>
+            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Streak Freeze</p>
+            <p style={{fontSize:11,color:"#B4AEB8"}}>3 tokens/month</p>
           </button>
         </div>
       </div>}
@@ -2134,54 +2296,54 @@ export default function App(){
       {/* AI Coach Chat */}
       {proView==="chat" && <div>
         <button onClick={()=>setProView("home")} style={{...BB,marginBottom:14}}>{"\u2190"} Back</button>
-        <div style={{background:"#12121A",borderRadius:14,padding:14,minHeight:400,maxHeight:480,overflowY:"auto",marginBottom:14,border:"1px solid #ffffff08"}}>
+        <div style={{background:"#16141B",borderRadius:14,padding:14,minHeight:400,maxHeight:480,overflowY:"auto",marginBottom:14,border:"1px solid rgba(255,255,255,0.06)"}}>
           {chatMessages.length===0 && <div style={{textAlign:"center",padding:"40px 20px"}}>
             <div style={{fontSize:48,marginBottom:12}}>{"\u{1F4AC}"}</div>
-            <p style={{fontSize:15,color:"#fff",fontWeight:600,marginBottom:8}}>Hi {u.name||"there"}! I'm your AI Coach.</p>
-            <p style={{fontSize:13,color:"#b0b0b8",lineHeight:1.5}}>Ask me anything about workouts, diet, recovery, or fitness goals.</p>
+            <p style={{fontSize:15,color:"#F5F2EE",fontWeight:600,marginBottom:8}}>Hi {u.name||"there"}! I'm your AI Coach.</p>
+            <p style={{fontSize:13,color:"#B4AEB8",lineHeight:1.5}}>Ask me anything about workouts, diet, recovery, or fitness goals.</p>
             <div style={{marginTop:16,display:"flex",flexDirection:"column",gap:6}}>
               {["How do I build muscle fast?","Best diet for fat loss?","Why am I not losing weight?","Suggest a workout for today"].map((q,i)=>
-                <button key={i} onClick={()=>sendChatMessage(q)} style={{background:"#1A1A2E",border:"1px solid #ffffff15",borderRadius:10,padding:"8px 12px",color:"#b0b0b8",fontSize:12,cursor:"pointer",textAlign:"left"}}>{"\u{1F4A1}"} {q}</button>
+                <button key={i} onClick={()=>sendChatMessage(q)} style={{background:"#211E27",border:"1px solid rgba(255,255,255,0.08)",borderRadius:10,padding:"8px 12px",color:"#B4AEB8",fontSize:12,cursor:"pointer",textAlign:"left"}}>{"\u{1F4A1}"} {q}</button>
               )}
             </div>
           </div>}
           {chatMessages.map((m,i)=><div key={i} style={{marginBottom:12,display:"flex",justifyContent:m.role==="user"?"flex-end":"flex-start"}}>
-            <div style={{maxWidth:"85%",background:m.role==="user"?"linear-gradient(135deg,#FF6B35,#E94560)":"#1A1A2E",color:"#fff",borderRadius:14,padding:"10px 14px",fontSize:13,lineHeight:1.5,whiteSpace:"pre-wrap"}}>{m.content}</div>
+            <div style={{maxWidth:"85%",background:m.role==="user"?"#FF6B35":"#211E27",color:m.role==="user"?"#1B0D06":"#F5F2EE",borderRadius:14,padding:"10px 14px",fontSize:13,lineHeight:1.5,whiteSpace:"pre-wrap"}}>{m.content}</div>
           </div>)}
           {chatLoading && <div style={{display:"flex",justifyContent:"flex-start"}}>
-            <div style={{background:"#1A1A2E",borderRadius:14,padding:"10px 14px",fontSize:13,color:"#b0b0b8"}}>{"\u{1F914}"} Thinking...</div>
+            <div style={{background:"#211E27",borderRadius:14,padding:"10px 14px",fontSize:13,color:"#B4AEB8"}}>{"\u{1F914}"} Thinking...</div>
           </div>}
         </div>
         <div style={{display:"flex",gap:8}}>
           <input value={chatInput} onChange={e=>setChatInput(e.target.value)} onKeyDown={e=>{if(e.key==="Enter")sendChatMessage(chatInput)}} placeholder="Ask your AI coach..." type="text" style={{...IS,flex:1,fontSize:14}} />
           <button onClick={()=>sendChatMessage(chatInput)} disabled={!chatInput.trim()||chatLoading} style={{...BP,padding:"12px 18px",opacity:chatInput.trim()&&!chatLoading?1:.5}}>{"\u2192"}</button>
         </div>
-        {chatMessages.length>0 && <button onClick={()=>{setChatMessages([]);try{localStorage.removeItem("fs-chat")}catch{}}} style={{marginTop:10,background:"none",border:"none",color:"#9a9aa2",fontSize:11,cursor:"pointer"}}>Clear chat history</button>}
+        {chatMessages.length>0 && <button onClick={()=>{setChatMessages([]);try{localStorage.removeItem("fs-chat")}catch{}}} style={{marginTop:10,background:"none",border:"none",color:"#B4AEB8",fontSize:11,cursor:"pointer"}}>Clear chat history</button>}
       </div>}
 
       {/* Daily Report */}
       {proView==="daily" && <div>
         <button onClick={()=>setProView("home")} style={{...BB,marginBottom:14}}>{"\u2190"} Back</button>
-        <h2 style={{fontSize:18,fontWeight:800,color:"#fff",marginBottom:6}}>{"\u{1F4CA}"} Daily Smart Report</h2>
-        <p style={{fontSize:12,color:"#b0b0b8",marginBottom:14}}>AI analyzes your day and gives you actionable insights for tomorrow</p>
+        <h2 style={{fontSize:18,fontWeight:800,color:"#F5F2EE",marginBottom:6}}>{"\u{1F4CA}"} Daily Smart Report</h2>
+        <p style={{fontSize:12,color:"#B4AEB8",marginBottom:14}}>AI analyzes your day and gives you actionable insights for tomorrow</p>
         {!dailyReport && <button onClick={()=>generateReport("daily")} disabled={reportLoading} style={{...BP,width:"100%",padding:"14px"}}>{reportLoading?"Generating report...":"Generate Today's Report \u{1F9E0}"}</button>}
         {dailyReport && dailyReport.error && <div style={{background:"#E9456015",border:"1px solid #E9456030",borderRadius:12,padding:14}}><p style={{color:"#E94560",fontSize:13}}>{dailyReport.error}</p><button onClick={()=>generateReport("daily")} style={{...BP,marginTop:10,width:"100%"}}>Try Again</button></div>}
         {dailyReport && !dailyReport.error && <div>
-          <div style={{background:"linear-gradient(135deg,#1A1A2E,#0F3460)",borderRadius:16,padding:18,marginBottom:14,border:"1px solid #ffffff10"}}>
+          <div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",borderRadius:16,padding:18,marginBottom:14,border:"1px solid rgba(255,255,255,0.08)"}}>
             <p style={{fontSize:11,color:"#FF6B35",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:8}}>Your Day</p>
-            <p style={{fontSize:14,color:"#fff",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{dailyReport.summary}</p>
+            <p style={{fontSize:14,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{dailyReport.summary}</p>
           </div>
-          <div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #38ef7d20"}}>
-            <p style={{fontSize:13,fontWeight:700,color:"#38ef7d",marginBottom:8}}>{"\u2705"} What's Working</p>
-            <p style={{fontSize:13,color:"#fff",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{dailyReport.wins}</p>
+          <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #38ef7d20"}}>
+            <p style={{fontSize:13,fontWeight:700,color:"#7BD88F",marginBottom:8}}>{"\u2705"} What's Working</p>
+            <p style={{fontSize:13,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{dailyReport.wins}</p>
           </div>
-          <div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #FF6B3520"}}>
+          <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #FF6B3520"}}>
             <p style={{fontSize:13,fontWeight:700,color:"#FF6B35",marginBottom:8}}>{"\u26A1"} Areas to Improve</p>
-            <p style={{fontSize:13,color:"#fff",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{dailyReport.improvements}</p>
+            <p style={{fontSize:13,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{dailyReport.improvements}</p>
           </div>
-          <div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #667eea20"}}>
-            <p style={{fontSize:13,fontWeight:700,color:"#667eea",marginBottom:8}}>{"\u{1F3AF}"} Tomorrow's Plan</p>
-            <p style={{fontSize:13,color:"#fff",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{dailyReport.tomorrow}</p>
+          <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #667eea20"}}>
+            <p style={{fontSize:13,fontWeight:700,color:"#8CC8FF",marginBottom:8}}>{"\u{1F3AF}"} Tomorrow's Plan</p>
+            <p style={{fontSize:13,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{dailyReport.tomorrow}</p>
           </div>
           <button onClick={()=>setDailyReport(null)} style={{...BS,width:"100%",marginTop:10}}>Generate New Report</button>
         </div>}
@@ -2190,26 +2352,26 @@ export default function App(){
       {/* Weekly Report */}
       {proView==="weekly" && <div>
         <button onClick={()=>setProView("home")} style={{...BB,marginBottom:14}}>{"\u2190"} Back</button>
-        <h2 style={{fontSize:18,fontWeight:800,color:"#fff",marginBottom:6}}>{"\u{1F4C8}"} Weekly Progress Report</h2>
-        <p style={{fontSize:12,color:"#b0b0b8",marginBottom:14}}>Comprehensive AI analysis of your week's progress and trends</p>
+        <h2 style={{fontSize:18,fontWeight:800,color:"#F5F2EE",marginBottom:6}}>{"\u{1F4C8}"} Weekly Progress Report</h2>
+        <p style={{fontSize:12,color:"#B4AEB8",marginBottom:14}}>Comprehensive AI analysis of your week's progress and trends</p>
         {!weeklyReport && <button onClick={()=>generateReport("weekly")} disabled={reportLoading} style={{...BP,width:"100%",padding:"14px"}}>{reportLoading?"Analyzing your week...":"Generate Weekly Report \u{1F4CA}"}</button>}
         {weeklyReport && weeklyReport.error && <div style={{background:"#E9456015",border:"1px solid #E9456030",borderRadius:12,padding:14}}><p style={{color:"#E94560",fontSize:13}}>{weeklyReport.error}</p><button onClick={()=>generateReport("weekly")} style={{...BP,marginTop:10,width:"100%"}}>Try Again</button></div>}
         {weeklyReport && !weeklyReport.error && <div>
-          <div style={{background:"linear-gradient(135deg,#1A1A2E,#0F3460)",borderRadius:16,padding:18,marginBottom:14,border:"1px solid #ffffff10"}}>
-            <p style={{fontSize:11,color:"#38ef7d",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:8}}>Week Overview</p>
-            <p style={{fontSize:14,color:"#fff",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.summary}</p>
+          <div style={{background:"radial-gradient(circle at 85% 0%, rgba(140,200,255,0.22), rgba(140,200,255,0) 62%), #16141B",borderRadius:16,padding:18,marginBottom:14,border:"1px solid rgba(255,255,255,0.08)"}}>
+            <p style={{fontSize:11,color:"#7BD88F",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:8}}>Week Overview</p>
+            <p style={{fontSize:14,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.summary}</p>
           </div>
-          <div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #38ef7d20"}}>
-            <p style={{fontSize:13,fontWeight:700,color:"#38ef7d",marginBottom:8}}>{"\u{1F3C6}"} Key Achievements</p>
-            <p style={{fontSize:13,color:"#fff",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.wins}</p>
+          <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #38ef7d20"}}>
+            <p style={{fontSize:13,fontWeight:700,color:"#7BD88F",marginBottom:8}}>{"\u{1F3C6}"} Key Achievements</p>
+            <p style={{fontSize:13,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.wins}</p>
           </div>
-          <div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #667eea20"}}>
-            <p style={{fontSize:13,fontWeight:700,color:"#667eea",marginBottom:8}}>{"\u{1F4CA}"} Trends & Patterns</p>
-            <p style={{fontSize:13,color:"#fff",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.trends}</p>
+          <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #667eea20"}}>
+            <p style={{fontSize:13,fontWeight:700,color:"#8CC8FF",marginBottom:8}}>{"\u{1F4CA}"} Trends & Patterns</p>
+            <p style={{fontSize:13,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.trends}</p>
           </div>
-          <div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #FF6B3520"}}>
+          <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #FF6B3520"}}>
             <p style={{fontSize:13,fontWeight:700,color:"#FF6B35",marginBottom:8}}>{"\u{1F3AF}"} Next Week's Focus</p>
-            <p style={{fontSize:13,color:"#fff",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.nextWeek}</p>
+            <p style={{fontSize:13,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.nextWeek}</p>
           </div>
           <button onClick={()=>setWeeklyReport(null)} style={{...BS,width:"100%",marginTop:10}}>Generate New Report</button>
         </div>}
@@ -2218,54 +2380,54 @@ export default function App(){
       {/* Body Stats */}
       {proView==="body" && <div>
         <button onClick={()=>setProView("home")} style={{...BB,marginBottom:14}}>{"\u2190"} Back</button>
-        <h2 style={{fontSize:18,fontWeight:800,color:"#fff",marginBottom:14}}>{"\u{1F4AA}"} Body Stats</h2>
+        <h2 style={{fontSize:18,fontWeight:800,color:"#F5F2EE",marginBottom:14}}>{"\u{1F4AA}"} Body Stats</h2>
         
-        <div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:14,border:"1px solid #ffffff08"}}>
-          <p style={{fontSize:13,fontWeight:700,color:"#fff",marginBottom:10}}>{"\u2764\uFE0F"} Heart Rate</p>
+        <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:14,border:"1px solid rgba(255,255,255,0.06)"}}>
+          <p style={{fontSize:13,fontWeight:700,color:"#F5F2EE",marginBottom:10}}>{"\u2764\uFE0F"} Heart Rate</p>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
             <div>
-              <p style={{fontSize:11,color:"#b0b0b8",marginBottom:4}}>Resting (BPM)</p>
+              <p style={{fontSize:11,color:"#B4AEB8",marginBottom:4}}>Resting (BPM)</p>
               <input value={heartRate.resting} onChange={e=>setHeartRate(h=>({...h,resting:e.target.value}))} placeholder="60" type="text" inputMode="numeric" style={{...IS,fontSize:14,padding:"10px"}} />
             </div>
             <div>
-              <p style={{fontSize:11,color:"#b0b0b8",marginBottom:4}}>Max during workout</p>
+              <p style={{fontSize:11,color:"#B4AEB8",marginBottom:4}}>Max during workout</p>
               <input value={heartRate.max} onChange={e=>setHeartRate(h=>({...h,max:e.target.value}))} placeholder="160" type="text" inputMode="numeric" style={{...IS,fontSize:14,padding:"10px"}} />
             </div>
           </div>
         </div>
 
-        <div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:14,border:"1px solid #ffffff08"}}>
-          <p style={{fontSize:13,fontWeight:700,color:"#fff",marginBottom:10}}>{"\u{1F4CF}"} Body Measurements (cm)</p>
+        <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:14,border:"1px solid rgba(255,255,255,0.06)"}}>
+          <p style={{fontSize:13,fontWeight:700,color:"#F5F2EE",marginBottom:10}}>{"\u{1F4CF}"} Body Measurements (cm)</p>
           <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:8}}>
             {[["chest","Chest"],["waist","Waist"],["hips","Hips"],["arms","Arms"],["thighs","Thighs"],["weight","Weight (kg)"]].map(([k,l])=>
               <div key={k}>
-                <p style={{fontSize:11,color:"#b0b0b8",marginBottom:4}}>{l}</p>
+                <p style={{fontSize:11,color:"#B4AEB8",marginBottom:4}}>{l}</p>
                 <input value={bodyMeasurements[k]||""} onChange={e=>saveMeasurements({...bodyMeasurements,[k]:e.target.value})} type="text" inputMode="decimal" style={{...IS,fontSize:14,padding:"10px"}} />
               </div>
             )}
           </div>
         </div>
-        <p style={{fontSize:11,color:"#9a9aa2",textAlign:"center"}}>Update weekly to track muscle growth & progress</p>
+        <p style={{fontSize:11,color:"#B4AEB8",textAlign:"center"}}>Update weekly to track muscle growth & progress</p>
       </div>}
 
       {/* Goal Tracker */}
       {proView==="goal" && <div>
         <button onClick={()=>setProView("home")} style={{...BB,marginBottom:14}}>{"\u2190"} Back</button>
-        <h2 style={{fontSize:18,fontWeight:800,color:"#fff",marginBottom:14}}>{"\u{1F3AF}"} Goal Tracker</h2>
+        <h2 style={{fontSize:18,fontWeight:800,color:"#F5F2EE",marginBottom:14}}>{"\u{1F3AF}"} Goal Tracker</h2>
         
-        {!goalTarget && <div style={{background:"#12121A",borderRadius:14,padding:14,border:"1px solid #ffffff08"}}>
-          <p style={{fontSize:13,color:"#b0b0b8",marginBottom:14}}>What's your fitness goal?</p>
+        {!goalTarget && <div style={{background:"#16141B",borderRadius:14,padding:14,border:"1px solid rgba(255,255,255,0.06)"}}>
+          <p style={{fontSize:13,color:"#B4AEB8",marginBottom:14}}>What's your fitness goal?</p>
           {["Lose 5kg in 60 days","Gain 3kg muscle in 90 days","Run a 5K in 30 days","Do 50 push-ups in 30 days","Build daily workout habit"].map(g=>
-            <button key={g} onClick={()=>saveGoal({title:g,startDate:new Date().toISOString(),progress:0})} style={{display:"block",width:"100%",background:"#1A1A2E",border:"1px solid #ffffff15",borderRadius:10,padding:"12px 14px",color:"#fff",fontSize:13,fontWeight:600,cursor:"pointer",marginBottom:8,textAlign:"left"}}>{"\u{1F3AF}"} {g}</button>
+            <button key={g} onClick={()=>saveGoal({title:g,startDate:new Date().toISOString(),progress:0})} style={{display:"block",width:"100%",background:"#211E27",border:"1px solid rgba(255,255,255,0.08)",borderRadius:10,padding:"12px 14px",color:"#F5F2EE",fontSize:13,fontWeight:600,cursor:"pointer",marginBottom:8,textAlign:"left"}}>{"\u{1F3AF}"} {g}</button>
           )}
         </div>}
         
         {goalTarget && <div>
-          <div style={{background:"linear-gradient(135deg,#FF6B35,#E94560)",borderRadius:16,padding:18,marginBottom:14}}>
+          <div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,184,77,0.24), rgba(255,184,77,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:16,padding:18,marginBottom:14}}>
             <p style={{fontSize:11,color:"#ffffffaa",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>Current Goal</p>
-            <p style={{fontSize:18,fontWeight:800,color:"#fff",marginBottom:10}}>{goalTarget.title}</p>
-            <div style={{background:"#ffffff20",borderRadius:8,height:8,overflow:"hidden"}}>
-              <div style={{width:`${goalTarget.progress||0}%`,height:"100%",background:"#fff",borderRadius:8}}/>
+            <p style={{fontSize:18,fontWeight:800,color:"#F5F2EE",marginBottom:10}}>{goalTarget.title}</p>
+            <div style={{background:"rgba(255,255,255,0.12)",borderRadius:8,height:8,overflow:"hidden"}}>
+              <div style={{width:`${goalTarget.progress||0}%`,height:"100%",background:"#FFB84D",borderRadius:8}}/>
             </div>
             <p style={{fontSize:12,color:"#ffffffcc",marginTop:6}}>{goalTarget.progress||0}% complete · Started {new Date(goalTarget.startDate).toLocaleDateString()}</p>
           </div>
@@ -2282,103 +2444,103 @@ export default function App(){
   const Paywall=()=>{
     if(!showPaywall)return null;
     return <div style={{position:"fixed",inset:0,background:"#000000dd",display:"flex",alignItems:"center",justifyContent:"center",zIndex:200,padding:16}}>
-      <div style={{background:"#0e0e18",borderRadius:20,padding:24,maxWidth:380,width:"100%",border:"1px solid #FF6B3530",position:"relative"}}>
-        <button onClick={()=>setShowPaywall(false)} style={{position:"absolute",top:12,right:12,background:"#1A1A2E",border:"none",borderRadius:8,width:32,height:32,color:"#fff",fontSize:18,cursor:"pointer"}}>{"\u2715"}</button>
+      <div style={{background:"#16141B",borderRadius:20,padding:24,maxWidth:380,width:"100%",border:"1px solid #FF6B3530",position:"relative"}}>
+        <button onClick={()=>setShowPaywall(false)} style={{position:"absolute",top:12,right:12,background:"#211E27",border:"none",borderRadius:8,width:32,height:32,color:"#F5F2EE",fontSize:18,cursor:"pointer"}}>{"\u2715"}</button>
         <div style={{textAlign:"center",marginBottom:18}}>
           <div style={{fontSize:48,marginBottom:8}}>{"\u{1F451}"}</div>
-          <h2 style={{fontSize:22,fontWeight:900,color:"#fff",marginBottom:4}}>Unlock {paywallFeature}</h2>
-          <p style={{fontSize:13,color:"#b0b0b8"}}>Upgrade to FitStreak Pro</p>
+          <h2 style={{fontSize:22,fontWeight:900,color:"#F5F2EE",marginBottom:4}}>Unlock {paywallFeature}</h2>
+          <p style={{fontSize:13,color:"#B4AEB8"}}>Upgrade to FitStreak Pro</p>
         </div>
         
-        <div style={{background:"#12121A",borderRadius:12,padding:14,marginBottom:14}}>
-          <p style={{fontSize:12,color:"#b0b0b8",marginBottom:10,fontWeight:600}}>EVERYTHING IN PRO:</p>
+        <div style={{background:"#16141B",borderRadius:12,padding:14,marginBottom:14}}>
+          <p style={{fontSize:12,color:"#B4AEB8",marginBottom:10,fontWeight:600}}>EVERYTHING IN PRO:</p>
           {["\u{1F4AC} AI Coach Chat (unlimited)","\u{1F4CA} Daily Smart Reports","\u{1F4C8} Weekly Progress Reports","\u{1F4AA} Body Measurement Tracking","\u{1F3AF} Custom Goal Tracker","\u2764\uFE0F Heart Rate Logging","\u{1F9CA} 3 Streak Freeze tokens/month","\u{1F6AB} Ad-free experience","\u{1F451} Exclusive Pro badge"].map((f,i)=>
-            <p key={i} style={{fontSize:12,color:"#fff",marginBottom:6,display:"flex",alignItems:"center",gap:6}}><span style={{color:"#38ef7d"}}>{"\u2713"}</span> {f}</p>
+            <p key={i} style={{fontSize:12,color:"#F5F2EE",marginBottom:6,display:"flex",alignItems:"center",gap:6}}><span style={{color:"#7BD88F"}}>{"\u2713"}</span> {f}</p>
           )}
         </div>
 
         {/* Pricing options */}
-        <button onClick={()=>handlePayment("yearly")} style={{display:"block",width:"100%",background:"linear-gradient(135deg,#FF6B35,#E94560)",border:"none",borderRadius:14,padding:"14px",cursor:"pointer",marginBottom:8,position:"relative"}}>
-          <div style={{position:"absolute",top:-8,right:12,background:"#38ef7d",color:"#0A0A0F",fontSize:10,fontWeight:800,padding:"3px 8px",borderRadius:8}}>BEST VALUE • 50% OFF</div>
-          <p style={{fontSize:11,color:"#ffffffcc",fontWeight:600,marginBottom:2}}>ANNUAL PLAN</p>
-          <p style={{fontSize:20,fontWeight:900,color:"#fff"}}>{"\u20B9"}599<span style={{fontSize:13,fontWeight:600,color:"#ffffffcc"}}>/year</span></p>
-          <p style={{fontSize:11,color:"#ffffffcc",marginTop:2}}>Just {"\u20B9"}1.64/day · Save {"\u20B9"}589</p>
+        <button onClick={()=>handlePayment("yearly")} style={{display:"block",width:"100%",background:"#FF6B35",border:"none",borderRadius:14,padding:"14px",cursor:"pointer",marginBottom:8,position:"relative"}}>
+          <div style={{position:"absolute",top:-8,right:12,background:"#1B0D06",color:"#FFB84D",fontSize:10,fontWeight:800,padding:"3px 8px",borderRadius:8}}>BEST VALUE • 50% OFF</div>
+          <p style={{fontSize:11,color:"#4A2412",fontWeight:600,marginBottom:2}}>ANNUAL PLAN</p>
+          <p style={{fontSize:20,fontWeight:900,color:"#1B0D06"}}>{"\u20B9"}599<span style={{fontSize:13,fontWeight:600,color:"#4A2412"}}>/year</span></p>
+          <p style={{fontSize:11,color:"#4A2412",marginTop:2}}>Just {"\u20B9"}1.64/day · Save {"\u20B9"}589</p>
         </button>
-        <button onClick={()=>handlePayment("monthly")} style={{display:"block",width:"100%",background:"#1A1A2E",border:"1px solid #ffffff20",borderRadius:14,padding:"14px",cursor:"pointer",marginBottom:10}}>
-          <p style={{fontSize:11,color:"#b0b0b8",fontWeight:600,marginBottom:2}}>MONTHLY PLAN</p>
-          <p style={{fontSize:18,fontWeight:800,color:"#fff"}}>{"\u20B9"}99<span style={{fontSize:13,fontWeight:600,color:"#b0b0b8"}}>/month</span></p>
+        <button onClick={()=>handlePayment("monthly")} style={{display:"block",width:"100%",background:"#211E27",border:"1px solid rgba(255,255,255,0.12)",borderRadius:14,padding:"14px",cursor:"pointer",marginBottom:10}}>
+          <p style={{fontSize:11,color:"#B4AEB8",fontWeight:600,marginBottom:2}}>MONTHLY PLAN</p>
+          <p style={{fontSize:18,fontWeight:800,color:"#F5F2EE"}}>{"\u20B9"}99<span style={{fontSize:13,fontWeight:600,color:"#B4AEB8"}}>/month</span></p>
         </button>
         
-        <p style={{fontSize:10,color:"#9a9aa2",textAlign:"center",lineHeight:1.5}}>Secure payment via Razorpay \u2022 UPI \u2022 Cards \u2022 Wallets \u2022 Cancel anytime</p>
+        <p style={{fontSize:10,color:"#B4AEB8",textAlign:"center",lineHeight:1.5}}>Secure payment via Razorpay · UPI · Cards · Wallets · Cancel anytime</p>
       </div>
     </div>;
   };
 
   // ── CHALLENGES ──
   const Challenges=()=><div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1}}>
-    <h1 style={{fontSize:24,fontWeight:800,color:"#fff",marginBottom:4}}>Challenges</h1><p style={{fontSize:13,color:"#b0b0b8",marginBottom:20}}>Compete & earn XP</p>
-    <div style={{background:"linear-gradient(135deg,#1A1A2E,#16213E)",borderRadius:16,padding:18,marginBottom:20,border:"1px solid #ffffff08"}}>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}><h3 style={{fontSize:15,fontWeight:700,color:"#fff"}}>{"\u{1F3C6}"} Leaderboard</h3><div style={{display:"flex",gap:4}}>{["weekly","alltime"].map(t=><button key={t} onClick={()=>setLt(t)} style={{background:lt===t?"#FF6B35":"transparent",border:"none",borderRadius:8,padding:"3px 10px",color:lt===t?"#fff":"#b0b0b8",fontSize:11,fontWeight:600,cursor:"pointer"}}>{t==="weekly"?"Weekly":"All"}</button>)}</div></div>
-      <div style={{background:"#FF6B3515",border:"1px solid #FF6B3530",borderRadius:10,padding:10,marginBottom:10,display:"flex",justifyContent:"space-between"}}><div style={{display:"flex",gap:8,alignItems:"center"}}><span style={{fontSize:13,fontWeight:700,color:"#FF6B35"}}>#{LEADERBOARD.filter(l=>l.xp>u.xp).length+1}</span><span style={{fontSize:13,fontWeight:600,color:"#fff"}}>{u.name} (You)</span></div><span style={{fontSize:12,color:"#FF6B35",fontWeight:600}}>{u.xp.toLocaleString()} XP</span></div>
-      {LEADERBOARD.slice(0,5).map((e,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"7px 0",borderBottom:i<4?"1px solid #ffffff08":"none"}}><div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:12,fontWeight:700,color:i<3?["#FFD700","#C0C0C0","#CD7F32"][i]:"#b0b0b8",minWidth:18}}>#{i+1}</span><span style={{fontSize:14}}>{e.avatar}</span><span style={{fontSize:13,color:"#ccc"}}>{e.name}</span></div><span style={{fontSize:12,color:"#aaa",fontWeight:600}}>{e.xp.toLocaleString()}</span></div>)}
+    <h1 style={{fontSize:24,fontWeight:800,color:"#F5F2EE",marginBottom:4}}>Challenges</h1><p style={{fontSize:13,color:"#B4AEB8",marginBottom:20}}>Compete & earn XP</p>
+    <div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",borderRadius:16,padding:18,marginBottom:20,border:"1px solid rgba(255,255,255,0.06)"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}><h3 style={{fontSize:15,fontWeight:700,color:"#F5F2EE"}}>{"\u{1F3C6}"} Leaderboard</h3><div style={{display:"flex",gap:4}}>{["weekly","alltime"].map(t=><button key={t} onClick={()=>setLt(t)} style={{background:lt===t?"#FF6B35":"transparent",border:"none",borderRadius:8,padding:"3px 10px",color:lt===t?"#fff":"#B4AEB8",fontSize:11,fontWeight:600,cursor:"pointer"}}>{t==="weekly"?"Weekly":"All"}</button>)}</div></div>
+      <div style={{background:"#FF6B3515",border:"1px solid #FF6B3530",borderRadius:10,padding:10,marginBottom:10,display:"flex",justifyContent:"space-between"}}><div style={{display:"flex",gap:8,alignItems:"center"}}><span style={{fontSize:13,fontWeight:700,color:"#FF6B35"}}>#{LEADERBOARD.filter(l=>l.xp>u.xp).length+1}</span><span style={{fontSize:13,fontWeight:600,color:"#F5F2EE"}}>{u.name} (You)</span></div><span style={{fontSize:12,color:"#FF6B35",fontWeight:600}}>{u.xp.toLocaleString()} XP</span></div>
+      {LEADERBOARD.slice(0,5).map((e,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"7px 0",borderBottom:i<4?"1px solid rgba(255,255,255,0.06)":"none"}}><div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:12,fontWeight:700,color:i<3?["#FFD700","#C0C0C0","#CD7F32"][i]:"#B4AEB8",minWidth:18}}>#{i+1}</span><span style={{fontSize:14}}>{e.avatar}</span><span style={{fontSize:13,color:"#B4AEB8"}}>{e.name}</span></div><span style={{fontSize:12,color:"#B4AEB8",fontWeight:600}}>{e.xp.toLocaleString()}</span></div>)}
     </div>
-    <h3 style={{fontSize:15,fontWeight:700,color:"#fff",marginBottom:12}}>Active Challenges</h3>
-    {CHALLENGES_DB.map(ch=>{const j=u.joinedChallenges.includes(ch.id);return <div key={ch.id} style={{background:"#12121A",border:"1px solid #ffffff08",borderRadius:14,padding:14,marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}><div style={{display:"flex",gap:10,alignItems:"center",flex:1,minWidth:0}}><span style={{fontSize:28}}>{ch.icon}</span><div style={{minWidth:0}}><p style={{fontSize:14,fontWeight:700,color:"#fff",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{ch.name}</p><p style={{fontSize:11,color:"#b0b0b8"}}>{ch.days}d · {ch.participants.toLocaleString()} · +{ch.xpReward}XP</p></div></div><button onClick={()=>{if(!j){setU(x=>{const nb=[...x.badges];if(!nb.includes("challenge_1"))nb.push("challenge_1");return{...x,joinedChallenges:[...x.joinedChallenges,ch.id],badges:nb}});axp(20)}}} style={{background:j?"#ffffff10":"linear-gradient(135deg,#FF6B35,#E94560)",border:"none",borderRadius:10,padding:"7px 14px",color:"#fff",fontSize:11,fontWeight:700,cursor:j?"default":"pointer",flexShrink:0}}>{j?"Joined \u2713":"Join"}</button></div>})}
+    <h3 style={{fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:12}}>Active Challenges</h3>
+    {CHALLENGES_DB.map(ch=>{const j=u.joinedChallenges.includes(ch.id);return <div key={ch.id} style={{background:"#16141B",border:"1px solid rgba(255,255,255,0.06)",borderRadius:14,padding:14,marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}><div style={{display:"flex",gap:10,alignItems:"center",flex:1,minWidth:0}}><span style={{fontSize:28}}>{ch.icon}</span><div style={{minWidth:0}}><p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{ch.name}</p><p style={{fontSize:11,color:"#B4AEB8"}}>{ch.days}d · {ch.participants.toLocaleString()} · +{ch.xpReward}XP</p></div></div><button onClick={()=>{if(!j){setU(x=>{const nb=[...x.badges];if(!nb.includes("challenge_1"))nb.push("challenge_1");return{...x,joinedChallenges:[...x.joinedChallenges,ch.id],badges:nb}});axp(20)}}} style={{background:j?"rgba(255,255,255,0.08)":"#FF6B35",border:"none",borderRadius:10,padding:"7px 14px",color:j?"#B4AEB8":"#1B0D06",fontSize:11,fontWeight:700,cursor:j?"default":"pointer",flexShrink:0}}>{j?"Joined \u2713":"Join"}</button></div>})}
   </div>;
 
   // ── PROFILE ──
   const Stats=()=>{const ub=BADGES_DB.filter(b=>u.badges.includes(b.id));const lb=BADGES_DB.filter(b=>!u.badges.includes(b.id));
   return <div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1}}>
-    <div style={{textAlign:"center",marginBottom:24}}><div style={{width:64,height:64,borderRadius:"50%",background:"linear-gradient(135deg,#FF6B35,#E94560)",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 10px",fontSize:28}}>{u.name[0]?.toUpperCase()}</div><h1 style={{fontSize:20,fontWeight:800,color:"#fff"}}>{u.name}</h1><p style={{fontSize:12,color:"#b0b0b8"}}>{u.goal} · {u.level}</p></div>
-    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:24}}>{[{l:"Workouts",v:u.workoutsCompleted,i:"\u{1F4AA}"},{l:"XP",v:u.xp.toLocaleString(),i:"\u26A1"},{l:"Streak",v:u.streak+"d",i:"\u{1F525}"},{l:"Minutes",v:u.totalMinutes,i:"\u23F1\uFE0F"},{l:"Badges",v:ub.length,i:"\u{1F3C5}"},{l:"Fit Age",v:u.fitnessAge||"?",i:"\u{1F9EC}"}].map((s,i)=><div key={i} style={{background:"#12121A",borderRadius:12,padding:12,textAlign:"center",border:"1px solid #ffffff08"}}><div style={{fontSize:22,marginBottom:4}}>{s.i}</div><p style={{fontSize:18,fontWeight:800,color:"#fff"}}>{s.v}</p><p style={{fontSize:10,color:"#b0b0b8"}}>{s.l}</p></div>)}</div>
-    <h3 style={{fontSize:15,fontWeight:700,color:"#fff",marginBottom:12}}>{"\u{1F3C5}"} Badges ({ub.length}/{BADGES_DB.length})</h3>
-    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:20}}>{ub.map(b=><div key={b.id} style={{background:"#12121A",borderRadius:12,padding:12,textAlign:"center",border:"1px solid #FF6B3530"}}><div style={{fontSize:26,marginBottom:2}}>{b.icon}</div><p style={{fontSize:10,fontWeight:700,color:"#fff"}}>{b.name}</p></div>)}{lb.map(b=><div key={b.id} style={{background:"#0A0A0F",borderRadius:12,padding:12,textAlign:"center",border:"1px solid #ffffff08",opacity:.35}}><div style={{fontSize:26,marginBottom:2,filter:"grayscale(1)"}}>{b.icon}</div><p style={{fontSize:10,fontWeight:700,color:"#b0b0b8"}}>{b.name}</p></div>)}</div>
-    <div style={{background:"linear-gradient(135deg,#667eea,#764ba2)",borderRadius:14,padding:18,marginBottom:18}}><h3 style={{fontSize:15,fontWeight:800,color:"#fff",marginBottom:4}}>Invite Friends {"\u2728"}</h3><p style={{fontSize:12,color:"#ffffffcc",marginBottom:10}}>5 invites = 1 month Pro free!</p><div style={{background:"#ffffff20",borderRadius:10,padding:10,display:"flex",justifyContent:"space-between",alignItems:"center"}}><span style={{fontSize:15,fontWeight:700,color:"#fff",letterSpacing:2}}>FITSTREAK-{u.name.toUpperCase().slice(0,4)}</span><button onClick={()=>setPop({type:"copied"})} style={{background:"#ffffff30",border:"none",borderRadius:8,padding:"5px 12px",color:"#fff",fontSize:11,fontWeight:600,cursor:"pointer"}}>Copy</button></div></div>
-    <div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:14,border:"1px solid #ffffff08"}}>
-      <p style={{fontSize:13,fontWeight:700,color:"#fff",marginBottom:10}}>{"\u{1F3C3}"} Your Favorite Sport</p>
-      <p style={{fontSize:11,color:"#b0b0b8",marginBottom:10}}>Daily motivation based on your sport</p>
+    <div style={{textAlign:"center",marginBottom:24}}><div style={{width:64,height:64,borderRadius:"50%",background:"#FF6B35",display:"flex",alignItems:"center",justifyContent:"center",margin:"0 auto 10px",fontSize:28,fontWeight:800,color:"#1B0D06"}}>{u.name[0]?.toUpperCase()}</div><h1 style={{fontSize:20,fontWeight:800,color:"#F5F2EE"}}>{u.name}</h1><p style={{fontSize:12,color:"#B4AEB8"}}>{u.goal} · {u.level}</p></div>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:24}}>{[{l:"Workouts",v:u.workoutsCompleted,i:"\u{1F4AA}"},{l:"XP",v:u.xp.toLocaleString(),i:"\u26A1"},{l:"Streak",v:u.streak+"d",i:"\u{1F525}"},{l:"Minutes",v:u.totalMinutes,i:"\u23F1\uFE0F"},{l:"Badges",v:ub.length,i:"\u{1F3C5}"},{l:"Fit Age",v:u.fitnessAge||"?",i:"\u{1F9EC}"}].map((s,i)=><div key={i} style={{background:"#16141B",borderRadius:12,padding:12,textAlign:"center",border:"1px solid rgba(255,255,255,0.06)"}}><div style={{fontSize:22,marginBottom:4}}>{s.i}</div><p style={{fontSize:18,fontWeight:800,color:"#F5F2EE"}}>{s.v}</p><p style={{fontSize:10,color:"#B4AEB8"}}>{s.l}</p></div>)}</div>
+    <h3 style={{fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:12}}>{"\u{1F3C5}"} Badges ({ub.length}/{BADGES_DB.length})</h3>
+    <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:20}}>{ub.map(b=><div key={b.id} style={{background:"#16141B",borderRadius:12,padding:12,textAlign:"center",border:"1px solid #FF6B3530"}}><div style={{fontSize:26,marginBottom:2}}>{b.icon}</div><p style={{fontSize:10,fontWeight:700,color:"#F5F2EE"}}>{b.name}</p></div>)}{lb.map(b=><div key={b.id} style={{background:"#0B0A0E",borderRadius:12,padding:12,textAlign:"center",border:"1px solid rgba(255,255,255,0.06)",opacity:.35}}><div style={{fontSize:26,marginBottom:2,filter:"grayscale(1)"}}>{b.icon}</div><p style={{fontSize:10,fontWeight:700,color:"#B4AEB8"}}>{b.name}</p></div>)}</div>
+    <div style={{background:"radial-gradient(circle at 85% 0%, rgba(140,200,255,0.22), rgba(140,200,255,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:14,padding:18,marginBottom:18}}><h3 style={{fontSize:15,fontWeight:800,color:"#F5F2EE",marginBottom:4}}>Invite Friends {"\u2728"}</h3><p style={{fontSize:12,color:"#ffffffcc",marginBottom:10}}>5 invites = 1 month Pro free!</p><div style={{background:"rgba(255,255,255,0.12)",borderRadius:10,padding:10,display:"flex",justifyContent:"space-between",alignItems:"center"}}><span style={{fontSize:15,fontWeight:700,color:"#F5F2EE",letterSpacing:2}}>FITSTREAK-{u.name.toUpperCase().slice(0,4)}</span><button onClick={()=>setPop({type:"copied"})} style={{background:"#ffffff30",border:"none",borderRadius:8,padding:"5px 12px",color:"#F5F2EE",fontSize:11,fontWeight:600,cursor:"pointer"}}>Copy</button></div></div>
+    <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:14,border:"1px solid rgba(255,255,255,0.06)"}}>
+      <p style={{fontSize:13,fontWeight:700,color:"#F5F2EE",marginBottom:10}}>{"\u{1F3C3}"} Your Favorite Sport</p>
+      <p style={{fontSize:11,color:"#B4AEB8",marginBottom:10}}>Daily motivation based on your sport</p>
       <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
         {[["cricket","\u{1F3CF} Cricket"],["football","\u26BD Football"],["tennis","\u{1F3BE} Tennis"],["athletics","\u{1F3C3} Athletics"]].map(([id,label])=>
-          <button key={id} onClick={()=>setU(x=>({...x,sport:id}))} style={{flex:"1 0 45%",background:u.sport===id?"linear-gradient(135deg,#FF6B35,#E94560)":"#1A1A2E",border:u.sport===id?"none":"1px solid #ffffff15",borderRadius:10,padding:"10px 8px",color:u.sport===id?"#fff":"#b0b0b8",fontSize:13,fontWeight:700,cursor:"pointer"}}>{label}</button>
+          <button key={id} onClick={()=>setU(x=>({...x,sport:id}))} style={{flex:"1 0 45%",background:u.sport===id?"#FF6B35":"#211E27",border:u.sport===id?"none":"1px solid rgba(255,255,255,0.08)",borderRadius:10,padding:"10px 8px",color:u.sport===id?"#1B0D06":"#B4AEB8",fontSize:13,fontWeight:700,cursor:"pointer"}}>{label}</button>
         )}
       </div>
     </div>
-    {cloudReady&&<div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:14,border:"1px solid #667eea30"}}>
-      <p style={{fontSize:13,fontWeight:700,color:"#fff",marginBottom:6}}>{"\u2601\uFE0F"} Cloud Backup</p>
-      <p style={{fontSize:11,color:"#b0b0b8",marginBottom:10,lineHeight:1.5}}>{cloudLast?"Last backup: "+new Date(cloudLast).toLocaleString():"Not backed up yet"}</p>
-      <p style={{fontSize:10,color:"#9a9aa2",marginBottom:4,textTransform:"uppercase",letterSpacing:1}}>Your backup code</p>
-      <div style={{background:"#1A1A2E",borderRadius:10,padding:10,display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:6}}>
-        <span style={{fontSize:11,fontWeight:700,color:"#fff",wordBreak:"break-all",fontFamily:"monospace"}}>{getDeviceId()||"-"}</span>
-        <button onClick={copyBackupCode} style={{background:"#667eea30",border:"none",borderRadius:8,padding:"5px 12px",color:"#fff",fontSize:11,fontWeight:600,cursor:"pointer",flexShrink:0}}>Copy</button>
+    {cloudReady&&<div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:14,border:"1px solid #667eea30"}}>
+      <p style={{fontSize:13,fontWeight:700,color:"#F5F2EE",marginBottom:6}}>{"\u2601\uFE0F"} Cloud Backup</p>
+      <p style={{fontSize:11,color:"#B4AEB8",marginBottom:10,lineHeight:1.5}}>{cloudLast?"Last backup: "+new Date(cloudLast).toLocaleString():"Not backed up yet"}</p>
+      <p style={{fontSize:10,color:"#B4AEB8",marginBottom:4,textTransform:"uppercase",letterSpacing:1}}>Your backup code</p>
+      <div style={{background:"#211E27",borderRadius:10,padding:10,display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,marginBottom:6}}>
+        <span style={{fontSize:11,fontWeight:700,color:"#F5F2EE",wordBreak:"break-all",fontFamily:"monospace"}}>{getDeviceId()||"-"}</span>
+        <button onClick={copyBackupCode} style={{background:"#667eea30",border:"none",borderRadius:8,padding:"5px 12px",color:"#F5F2EE",fontSize:11,fontWeight:600,cursor:"pointer",flexShrink:0}}>Copy</button>
       </div>
-      <p style={{fontSize:10,color:"#9a9aa2",lineHeight:1.5,marginBottom:10}}>Keep this code private (for example, WhatsApp it to yourself). If you change phone or reinstall, enter it below to get your progress back.</p>
-      <button onClick={cloudBackupNow} disabled={cloudBusy} style={{width:"100%",background:"#1A1A2E",border:"1px solid #667eea40",borderRadius:10,padding:10,color:"#667eea",fontSize:12,fontWeight:700,cursor:"pointer",marginBottom:12}}>{cloudBusy?"Backing up...":"\u2601\uFE0F Back Up Now"}</button>
-      <p style={{fontSize:11,fontWeight:700,color:"#fff",marginBottom:6}}>Restore from another phone</p>
+      <p style={{fontSize:10,color:"#B4AEB8",lineHeight:1.5,marginBottom:10}}>Keep this code private (for example, WhatsApp it to yourself). If you change phone or reinstall, enter it below to get your progress back.</p>
+      <button onClick={cloudBackupNow} disabled={cloudBusy} style={{width:"100%",background:"#211E27",border:"1px solid #667eea40",borderRadius:10,padding:10,color:"#8CC8FF",fontSize:12,fontWeight:700,cursor:"pointer",marginBottom:12}}>{cloudBusy?"Backing up...":"\u2601\uFE0F Back Up Now"}</button>
+      <p style={{fontSize:11,fontWeight:700,color:"#F5F2EE",marginBottom:6}}>Restore from another phone</p>
       <input value={restoreCode} onChange={e=>setRestoreCode(e.target.value)} placeholder="Paste backup code" type="text" autoCapitalize="none" autoCorrect="off" spellCheck={false} style={{...IS,fontSize:13,padding:"10px 12px",marginBottom:8}}/>
-      <button onClick={cloudRestore} disabled={restoreLoading||!restoreCode.trim()} style={{width:"100%",background:restoreCode.trim()?"linear-gradient(135deg,#667eea,#764ba2)":"#1A1A2E",border:"none",borderRadius:10,padding:10,color:"#fff",fontSize:12,fontWeight:700,cursor:"pointer",opacity:restoreCode.trim()?1:.5}}>{restoreLoading?"Restoring...":"Restore My Progress"}</button>
-      <p style={{fontSize:10,color:"#9a9aa2",lineHeight:1.5,marginTop:8}}>Your progress is stored on our secure server in India. See our <span onClick={()=>openExternal(window.location.origin+"/privacy.html")} style={{color:"#667eea",textDecoration:"underline",cursor:"pointer"}}>Privacy Policy</span>.</p>
+      <button onClick={cloudRestore} disabled={restoreLoading||!restoreCode.trim()} style={{width:"100%",background:restoreCode.trim()?"#FF6B35":"#211E27",border:"none",borderRadius:10,padding:10,color:restoreCode.trim()?"#1B0D06":"#8F8894",fontSize:12,fontWeight:700,cursor:"pointer",opacity:restoreCode.trim()?1:.5}}>{restoreLoading?"Restoring...":"Restore My Progress"}</button>
+      <p style={{fontSize:10,color:"#B4AEB8",lineHeight:1.5,marginTop:8}}>Your progress is stored on our secure server in India. See our <span onClick={()=>openExternal(window.location.origin+"/privacy.html")} style={{color:"#8CC8FF",textDecoration:"underline",cursor:"pointer"}}>Privacy Policy</span>.</p>
     </div>}
-    <div style={{background:"#12121A",borderRadius:14,padding:14,marginBottom:14,border:"1px solid #ffffff08"}}>
-      <p style={{fontSize:13,fontWeight:700,color:"#fff",marginBottom:6}}>{"\u{1F514}"} Notifications</p>
-      <p style={{fontSize:11,color:"#b0b0b8",marginBottom:10,lineHeight:1.5}}>Daily 7 PM workout reminders. Tap test below to confirm they work on your phone.</p>
-      <button onClick={testNotification} style={{width:"100%",background:"#1A1A2E",border:"1px solid #FF6B3540",borderRadius:10,padding:10,color:"#FF6B35",fontSize:12,fontWeight:700,cursor:"pointer",marginBottom:10}}>{"\u{1F514}"} Send Test Notification (5 sec)</button>
-      <p style={{fontSize:10,color:"#9a9aa2",lineHeight:1.6,marginBottom:6}}><b style={{color:"#E94560"}}>If test fails on Realme/OPPO/OnePlus/Xiaomi/Vivo:</b></p>
-      <p style={{fontSize:10,color:"#9a9aa2",lineHeight:1.6}}>Settings {"\u2192"} Apps {"\u2192"} FitStreak {"\u2192"} enable <b style={{color:"#fff"}}>Auto-launch / Auto-start</b>, set <b style={{color:"#fff"}}>Battery</b> to <b style={{color:"#fff"}}>"No restrictions"</b> or <b style={{color:"#fff"}}>"Unrestricted"</b>, and ensure <b style={{color:"#fff"}}>Notifications</b> are <b style={{color:"#fff"}}>Allowed</b>.</p>
+    <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:14,border:"1px solid rgba(255,255,255,0.06)"}}>
+      <p style={{fontSize:13,fontWeight:700,color:"#F5F2EE",marginBottom:6}}>{"\u{1F514}"} Notifications</p>
+      <p style={{fontSize:11,color:"#B4AEB8",marginBottom:10,lineHeight:1.5}}>Daily 7 PM workout reminders. Tap test below to confirm they work on your phone.</p>
+      <button onClick={testNotification} style={{width:"100%",background:"#211E27",border:"1px solid #FF6B3540",borderRadius:10,padding:10,color:"#FF6B35",fontSize:12,fontWeight:700,cursor:"pointer",marginBottom:10}}>{"\u{1F514}"} Send Test Notification (5 sec)</button>
+      <p style={{fontSize:10,color:"#B4AEB8",lineHeight:1.6,marginBottom:6}}><b style={{color:"#E94560"}}>If test fails on Realme/OPPO/OnePlus/Xiaomi/Vivo:</b></p>
+      <p style={{fontSize:10,color:"#B4AEB8",lineHeight:1.6}}>Settings {"\u2192"} Apps {"\u2192"} FitStreak {"\u2192"} enable <b style={{color:"#F5F2EE"}}>Auto-launch / Auto-start</b>, set <b style={{color:"#F5F2EE"}}>Battery</b> to <b style={{color:"#F5F2EE"}}>"No restrictions"</b> or <b style={{color:"#F5F2EE"}}>"Unrestricted"</b>, and ensure <b style={{color:"#F5F2EE"}}>Notifications</b> are <b style={{color:"#F5F2EE"}}>Allowed</b>.</p>
     </div>
     <button onClick={()=>{if(confirm("Reset all data?")){setU({...DU});setScr("onboarding");setOs(0)}}} style={{width:"100%",background:"transparent",border:"1px solid #E9456030",borderRadius:12,padding:10,color:"#E94560",fontSize:12,cursor:"pointer"}}>Reset Account</button>
   </div>};
 
   // ── POPUP ──
-  const Popup=()=>{if(!pop)return null;return <div onClick={()=>setPop(null)} style={{position:"fixed",inset:0,background:"#000000cc",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100,padding:24}}><div onClick={e=>e.stopPropagation()} style={{background:"#12121A",borderRadius:20,padding:28,textAlign:"center",maxWidth:340,width:"100%",border:"1px solid #ffffff10"}}>
-    {pop.type==="complete"&&<><div style={{fontSize:56}}>{"\u{1F389}"}</div><h2 style={{fontSize:22,fontWeight:900,color:"#fff",margin:"10px 0 6px"}}>Workout Complete!</h2><p style={{fontSize:13,color:"#b0b0b8",marginBottom:16}}>{pop.w.name} — +{pop.w.xp} XP</p><button onClick={()=>setPop(null)} style={{...BP,width:"100%"}}>Continue</button></>}
-    {pop.type==="share"&&<><div style={{fontSize:56}}>{"\u{1F4E4}"}</div><h2 style={{fontSize:18,fontWeight:800,color:"#fff",margin:"10px 0"}}>Share Fitness Age!</h2><div style={{background:"linear-gradient(135deg,#1A1A2E,#0F3460)",borderRadius:16,padding:18,marginBottom:14}}><p style={{color:"#b0b0b8",fontSize:11}}>My Fitness Age</p><p style={{fontSize:44,fontWeight:900,color:"#38ef7d"}}>{pop.fa}</p><p style={{fontSize:12,color:"#aaa"}}>Beat me? {"\u{1F9EC}"}</p></div><p style={{fontSize:11,color:"#9a9aa2",marginBottom:14}}>Screenshot & share!</p><button onClick={()=>setPop(null)} style={{...BP,width:"100%"}}>Done</button></>}
-    {pop.type==="copied"&&<><div style={{fontSize:44}}>{"\u2705"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#fff",margin:"8px 0"}}>Copied!</h2><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>Close</button></>}
-    {pop.type==="added"&&<><div style={{fontSize:44}}>{"\u2705"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#fff",margin:"8px 0"}}>Added to Routine!</h2><p style={{fontSize:12,color:"#b0b0b8",marginBottom:8}}>{pop.r?.title} saved · +5 XP</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>Close</button></>}
-    {pop.type==="already"&&<><div style={{fontSize:44}}>{"\u{1F4CB}"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#fff",margin:"8px 0"}}>Already in Routine</h2><p style={{fontSize:12,color:"#b0b0b8"}}>{pop.msg||"This workout is already saved"}</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>OK</button></>}
-    {pop.type==="comments"&&<><div style={{fontSize:44}}>{"\u{1F4AC}"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#fff",margin:"8px 0"}}>Comments</h2><div style={{textAlign:"left",maxHeight:200,overflowY:"auto",marginBottom:12}}>{[{n:"Aarav K.",t:"This burned my legs! 🔥",a:"\u{1F3CB}\uFE0F"},{n:"Priya S.",t:"Done 3 times this week, feeling stronger",a:"\u{1F9D8}"},{n:"Rahul M.",t:"Great form tips, thanks!",a:"\u{1F4AA}"},{n:"Sneha R.",t:"Perfect for beginners 💪",a:"\u{1F3C3}"}].map((c,i)=><div key={i} style={{display:"flex",gap:8,padding:"8px 0",borderBottom:"1px solid #ffffff08"}}><span style={{fontSize:18}}>{c.a}</span><div style={{flex:1}}><p style={{fontSize:12,fontWeight:700,color:"#fff"}}>{c.n}</p><p style={{fontSize:11,color:"#b0b0b8"}}>{c.t}</p></div></div>)}</div><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:8}}>Close</button></>}
-    {pop.type==="food"&&<><div style={{fontSize:44}}>{"\u{1F37D}\uFE0F"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#fff",margin:"8px 0"}}>Food Logged! +5 XP</h2><p style={{fontSize:13,color:"#FF6B35",fontWeight:600}}>{pop.f?.name} — {pop.f?.cal} kcal</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>Close</button></>}
-    {pop.type==="proSuccess"&&<><div style={{fontSize:64}}>{"\u{1F389}"}</div><h2 style={{fontSize:22,fontWeight:900,color:"#fff",margin:"12px 0 6px"}}>Welcome to Pro!</h2><p style={{fontSize:13,color:"#b0b0b8",marginBottom:8,lineHeight:1.5}}>All AI features unlocked. Build your best body, the smart way!</p>{pop.paymentId&&<p style={{fontSize:10,color:"#666",marginBottom:14}}>Payment ID: {pop.paymentId}</p>}<button onClick={()=>setPop(null)} style={{...BP,width:"100%"}}>Let's Go!</button></>}
-    {pop.type==="proError"&&<><div style={{fontSize:48}}>{"\u26A0\uFE0F"}</div><h2 style={{fontSize:18,fontWeight:800,color:"#fff",margin:"10px 0"}}>{pop.title||"Payment Issue"}</h2><p style={{fontSize:13,color:"#b0b0b8",marginBottom:14,lineHeight:1.5}}>{pop.msg}</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%"}}>OK</button></>}
+  const Popup=()=>{if(!pop)return null;return <div onClick={()=>setPop(null)} style={{position:"fixed",inset:0,background:"#000000cc",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100,padding:24}}><div onClick={e=>e.stopPropagation()} style={{background:"#16141B",borderRadius:20,padding:28,textAlign:"center",maxWidth:340,width:"100%",border:"1px solid rgba(255,255,255,0.08)"}}>
+    {pop.type==="complete"&&<><div style={{fontSize:56}}>{"\u{1F389}"}</div><h2 style={{fontSize:22,fontWeight:900,color:"#F5F2EE",margin:"10px 0 6px"}}>Workout Complete!</h2><p style={{fontSize:13,color:"#B4AEB8",marginBottom:16}}>{pop.w.name} — +{pop.w.xp} XP</p><button onClick={()=>setPop(null)} style={{...BP,width:"100%"}}>Continue</button></>}
+    {pop.type==="share"&&<><div style={{fontSize:56}}>{"\u{1F4E4}"}</div><h2 style={{fontSize:18,fontWeight:800,color:"#F5F2EE",margin:"10px 0"}}>Share Fitness Age!</h2><div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",borderRadius:16,padding:18,marginBottom:14}}><p style={{color:"#B4AEB8",fontSize:11}}>My Fitness Age</p><p style={{fontSize:44,fontWeight:900,color:"#7BD88F"}}>{pop.fa}</p><p style={{fontSize:12,color:"#B4AEB8"}}>Beat me? {"\u{1F9EC}"}</p></div><p style={{fontSize:11,color:"#B4AEB8",marginBottom:14}}>Screenshot & share!</p><button onClick={()=>setPop(null)} style={{...BP,width:"100%"}}>Done</button></>}
+    {pop.type==="copied"&&<><div style={{fontSize:44}}>{"\u2705"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Copied!</h2><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>Close</button></>}
+    {pop.type==="added"&&<><div style={{fontSize:44}}>{"\u2705"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Added to Routine!</h2><p style={{fontSize:12,color:"#B4AEB8",marginBottom:8}}>{pop.r?.title} saved · +5 XP</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>Close</button></>}
+    {pop.type==="already"&&<><div style={{fontSize:44}}>{"\u{1F4CB}"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Already in Routine</h2><p style={{fontSize:12,color:"#B4AEB8"}}>{pop.msg||"This workout is already saved"}</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>OK</button></>}
+    {pop.type==="comments"&&<><div style={{fontSize:44}}>{"\u{1F4AC}"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Comments</h2><div style={{textAlign:"left",maxHeight:200,overflowY:"auto",marginBottom:12}}>{[{n:"Aarav K.",t:"This burned my legs! 🔥",a:"\u{1F3CB}\uFE0F"},{n:"Priya S.",t:"Done 3 times this week, feeling stronger",a:"\u{1F9D8}"},{n:"Rahul M.",t:"Great form tips, thanks!",a:"\u{1F4AA}"},{n:"Sneha R.",t:"Perfect for beginners 💪",a:"\u{1F3C3}"}].map((c,i)=><div key={i} style={{display:"flex",gap:8,padding:"8px 0",borderBottom:"1px solid rgba(255,255,255,0.06)"}}><span style={{fontSize:18}}>{c.a}</span><div style={{flex:1}}><p style={{fontSize:12,fontWeight:700,color:"#F5F2EE"}}>{c.n}</p><p style={{fontSize:11,color:"#B4AEB8"}}>{c.t}</p></div></div>)}</div><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:8}}>Close</button></>}
+    {pop.type==="food"&&<><div style={{fontSize:44}}>{"\u{1F37D}\uFE0F"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Food Logged! +5 XP</h2><p style={{fontSize:13,color:"#FF6B35",fontWeight:600}}>{pop.f?.name} — {pop.f?.cal} kcal</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>Close</button></>}
+    {pop.type==="proSuccess"&&<><div style={{fontSize:64}}>{"\u{1F389}"}</div><h2 style={{fontSize:22,fontWeight:900,color:"#F5F2EE",margin:"12px 0 6px"}}>Welcome to Pro!</h2><p style={{fontSize:13,color:"#B4AEB8",marginBottom:8,lineHeight:1.5}}>All AI features unlocked. Build your best body, the smart way!</p>{pop.paymentId&&<p style={{fontSize:10,color:"#666",marginBottom:14}}>Payment ID: {pop.paymentId}</p>}<button onClick={()=>setPop(null)} style={{...BP,width:"100%"}}>Let's Go!</button></>}
+    {pop.type==="proError"&&<><div style={{fontSize:48}}>{"\u26A0\uFE0F"}</div><h2 style={{fontSize:18,fontWeight:800,color:"#F5F2EE",margin:"10px 0"}}>{pop.title||"Payment Issue"}</h2><p style={{fontSize:13,color:"#B4AEB8",marginBottom:14,lineHeight:1.5}}>{pop.msg}</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%"}}>OK</button></>}
   </div></div>};
 
   const NAV_ICONS={
@@ -2402,41 +2564,41 @@ export default function App(){
       else if(tab==="ft"){setTab("home")}
       else if(tab==="food"){setTab("home")}
       else if(tab==="pro"){if(proView!=="home")setProView("home");else setTab("home")}
-      else if(tab==="activity"){if(pedoActive)stopPedometer();if(runActive)stopRun();setTab("home")}
+      else if(tab==="activity"){if(pedoActive)stopPedometer();if(runActive&&!hasBgRun())stopRun();setTab("home")}
       else if(tab!=="home"){setTab("home")}
     }
     touchStartRef.current={x:0,y:0,time:0};
   };
 
-  return <div style={AS} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}><style>{`@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap');*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;font-family:'Outfit',sans-serif}html,body{background:#0A0A0F;overflow-x:hidden;min-height:100vh;min-height:100dvh}input:focus{outline:none}button:active{transform:scale(.97);transition:transform .1s}button{font-family:inherit}@keyframes xpFloat{0%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-120%) scale(1.3)}}@keyframes slideIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:translateX(0)}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes scanLine{0%{top:15%;opacity:0}50%{opacity:1}100%{top:85%;opacity:0}}@keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}@keyframes flick{0%,100%{transform:scale(1) rotate(-2deg)}50%{transform:scale(1.05,1.1) rotate(2deg)}}@keyframes ember{0%,100%{opacity:.3}50%{opacity:1}}@media (prefers-reduced-motion: reduce){.fs-anim{animation:none!important}}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}.screen-wrap{padding-top:calc(8px + env(safe-area-inset-top))!important;padding-bottom:calc(100px + env(safe-area-inset-bottom))!important}.nav-safe{padding-bottom:calc(10px + env(safe-area-inset-bottom))!important}::-webkit-scrollbar{display:none}`}</style>
+  return <div style={AS} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}><style>{`@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap');*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;font-family:'Outfit',sans-serif}html,body{background:#0B0A0E;overflow-x:hidden;min-height:100vh;min-height:100dvh}input:focus{outline:none}button:active{transform:scale(.97);transition:transform .1s}button{font-family:inherit}@keyframes xpFloat{0%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-120%) scale(1.3)}}@keyframes slideIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:translateX(0)}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes scanLine{0%{top:15%;opacity:0}50%{opacity:1}100%{top:85%;opacity:0}}@keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}@keyframes flick{0%,100%{transform:scale(1) rotate(-2deg)}50%{transform:scale(1.05,1.1) rotate(2deg)}}@keyframes ember{0%,100%{opacity:.3}50%{opacity:1}}@media (prefers-reduced-motion: reduce){.fs-anim{animation:none!important}}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}.screen-wrap{padding-top:calc(8px + env(safe-area-inset-top))!important;padding-bottom:calc(100px + env(safe-area-inset-bottom))!important}.nav-safe{padding-bottom:calc(10px + env(safe-area-inset-bottom))!important}::-webkit-scrollbar{display:none}`}</style>
     <div style={G1}/><div style={G2}/>
     {tab==="home"&&Home()}{tab==="explore"&&Explore()}{tab==="challenges"&&Challenges()}{tab==="stats"&&Stats()}{tab==="wo"&&Workout()}{tab==="ft"&&FTest()}{tab==="food"&&Food()}{tab==="activity"&&Activity()}{tab==="pro"&&Pro()}
     {Paywall()}
-    {showUpdateBanner&&<div style={{position:"fixed",top:`calc(env(safe-area-inset-top) + 8px)`,left:"50%",transform:"translateX(-50%)",width:"95%",maxWidth:410,background:"linear-gradient(135deg,#FF6B35,#E94560)",borderRadius:14,padding:"12px 14px",zIndex:80,boxShadow:"0 8px 24px rgba(255,107,53,.35)",animation:"slideIn .4s ease-out",display:"flex",alignItems:"center",gap:10}}>
+    {showUpdateBanner&&<div style={{position:"fixed",top:`calc(env(safe-area-inset-top) + 8px)`,left:"50%",transform:"translateX(-50%)",width:"95%",maxWidth:410,background:"#FF6B35",borderRadius:14,padding:"12px 14px",zIndex:80,boxShadow:"0 8px 24px rgba(255,107,53,.35)",animation:"slideIn .4s ease-out",display:"flex",alignItems:"center",gap:10}}>
       <div style={{fontSize:24}}>{"\u{1F389}"}</div>
       <div style={{flex:1,minWidth:0}}>
-        <p style={{fontSize:13,fontWeight:800,color:"#fff",lineHeight:1.2}}>App Updated!</p>
-        <p style={{fontSize:11,color:"#ffffffdd",lineHeight:1.3,marginTop:2}}>New features ready. Tap to refresh.</p>
+        <p style={{fontSize:13,fontWeight:800,color:"#1B0D06",lineHeight:1.2}}>App Updated!</p>
+        <p style={{fontSize:11,color:"#4A2412",lineHeight:1.3,marginTop:2}}>New features ready. Tap to refresh.</p>
       </div>
-      <button onClick={dismissUpdate} style={{background:"#fff",border:"none",borderRadius:10,padding:"7px 14px",color:"#FF6B35",fontSize:12,fontWeight:800,cursor:"pointer",flexShrink:0}}>Update</button>
+      <button onClick={dismissUpdate} style={{background:"#1B0D06",border:"none",borderRadius:10,padding:"7px 14px",color:"#FFB84D",fontSize:12,fontWeight:800,cursor:"pointer",flexShrink:0}}>Update</button>
     </div>}
     {Nav()}{Popup()}
     {xpa&&<div style={{position:"fixed",top:"40%",left:"50%",transform:"translate(-50%,-50%)",zIndex:200,animation:"xpFloat 2s ease-out forwards",pointerEvents:"none"}}><div style={{fontSize:32,fontWeight:900,color:"#FF6B35",textShadow:"0 0 30px #FF6B3560"}}>+{xpa} XP</div></div>}
   </div>
 }
 
-const AS={width:"100%",maxWidth:430,margin:"0 auto",minHeight:"100vh",background:"#0A0A0F",color:"#EAEAEA",fontFamily:"'Outfit',sans-serif",position:"relative",overflow:"hidden"};
+const AS={width:"100%",maxWidth:430,margin:"0 auto",minHeight:"100vh",background:"#0B0A0E",color:"#F5F2EE",fontFamily:"'Outfit',sans-serif",position:"relative",overflow:"hidden"};
 const G1={position:"fixed",top:-200,right:-200,width:400,height:400,borderRadius:"50%",background:"radial-gradient(circle,rgba(255,107,53,.07) 0%,transparent 70%)",pointerEvents:"none",zIndex:0};
-const G2={position:"fixed",bottom:-150,left:-150,width:350,height:350,borderRadius:"50%",background:"radial-gradient(circle,rgba(233,69,96,.05) 0%,transparent 70%)",pointerEvents:"none",zIndex:0};
-const BP={background:"linear-gradient(135deg,#FF6B35,#E94560)",border:"none",borderRadius:14,padding:"13px 24px",color:"#fff",fontSize:15,fontWeight:700,cursor:"pointer",transition:"all .2s"};
-const BS={background:"#1A1A2E",border:"1px solid #ffffff20",borderRadius:14,padding:"13px 24px",color:"#eaeaea",fontSize:15,fontWeight:600,cursor:"pointer"};
-const BB={background:"#1A1A2E",border:"1px solid #ffffff20",color:"#fff",fontSize:14,fontWeight:600,cursor:"pointer",padding:"10px 14px",borderRadius:10,display:"inline-flex",alignItems:"center",gap:6,minHeight:40,minWidth:40};
-const IS={background:"#1A1A2E",border:"1px solid #ffffff15",borderRadius:12,padding:"12px 14px",color:"#fff",fontSize:16,fontWeight:600,width:"100%",fontFamily:"Outfit,sans-serif"};
+const G2={position:"fixed",bottom:-150,left:-150,width:350,height:350,borderRadius:"50%",background:"radial-gradient(circle,rgba(255,184,77,.04) 0%,transparent 70%)",pointerEvents:"none",zIndex:0};
+const BP={background:"#FF6B35",border:"none",borderRadius:14,padding:"13px 24px",color:"#1B0D06",fontSize:15,fontWeight:700,cursor:"pointer",transition:"all .2s"};
+const BS={background:"#211E27",border:"1px solid rgba(255,255,255,0.12)",borderRadius:14,padding:"13px 24px",color:"#F5F2EE",fontSize:15,fontWeight:600,cursor:"pointer"};
+const BB={background:"#211E27",border:"1px solid rgba(255,255,255,0.12)",color:"#F5F2EE",fontSize:14,fontWeight:600,cursor:"pointer",padding:"10px 14px",borderRadius:10,display:"inline-flex",alignItems:"center",gap:6,minHeight:40,minWidth:40};
+const IS={background:"#211E27",border:"1px solid rgba(255,255,255,0.08)",borderRadius:12,padding:"12px 14px",color:"#F5F2EE",fontSize:16,fontWeight:600,width:"100%",fontFamily:"Outfit,sans-serif"};
 const OS={display:"flex",flexDirection:"column",justifyContent:"center",minHeight:"100vh",padding:32};
-const OL={fontSize:20,fontWeight:700,color:"#fff",marginBottom:18};
-const CB={border:"1px solid #ffffff15",borderRadius:14,padding:"13px 18px",fontSize:15,fontWeight:600,cursor:"pointer",marginBottom:8,width:"100%",textAlign:"left"};
-const SP={background:"#1A1A2E",borderRadius:10,padding:"5px 10px",display:"flex",alignItems:"center",gap:4};
-const MC={background:"#12121A",borderRadius:14,padding:"10px 8px",textAlign:"center",border:"1px solid #ffffff08",display:"flex",flexDirection:"column",alignItems:"center",gap:2,cursor:"pointer"};
-const WR={width:"100%",background:"#12121A",border:"1px solid #ffffff08",borderRadius:14,padding:14,marginBottom:8,cursor:"pointer",textAlign:"left",display:"flex",justifyContent:"space-between",alignItems:"center"};
-const WC={background:"#12121A",border:"1px solid #ffffff08",borderRadius:14,padding:12,cursor:"pointer",textAlign:"left"};
-const SB={background:"#00000060",border:"none",borderRadius:50,width:42,height:42,color:"#fff",fontSize:16,cursor:"pointer"};
+const OL={fontSize:20,fontWeight:700,color:"#F5F2EE",marginBottom:18};
+const CB={border:"1px solid rgba(255,255,255,0.08)",borderRadius:14,padding:"13px 18px",fontSize:15,fontWeight:600,cursor:"pointer",marginBottom:8,width:"100%",textAlign:"left"};
+const SP={background:"#211E27",borderRadius:10,padding:"5px 10px",display:"flex",alignItems:"center",gap:4};
+const MC={background:"#16141B",borderRadius:14,padding:"10px 8px",textAlign:"center",border:"1px solid rgba(255,255,255,0.06)",display:"flex",flexDirection:"column",alignItems:"center",gap:2,cursor:"pointer"};
+const WR={width:"100%",background:"#16141B",border:"1px solid rgba(255,255,255,0.06)",borderRadius:14,padding:14,marginBottom:8,cursor:"pointer",textAlign:"left",display:"flex",justifyContent:"space-between",alignItems:"center"};
+const WC={background:"#16141B",border:"1px solid rgba(255,255,255,0.06)",borderRadius:14,padding:12,cursor:"pointer",textAlign:"left"};
+const SB={background:"#00000060",border:"none",borderRadius:50,width:42,height:42,color:"#F5F2EE",fontSize:16,cursor:"pointer"};
