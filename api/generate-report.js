@@ -1,4 +1,5 @@
-// api/generate-report.js — OpenAI Daily/Weekly fitness reports
+// api/generate-report.js — daily/weekly report (web 1.5.0: AI router)
+import { aiChat, aiErrorResponse } from './_lib/ai.js';
 let dailyCount = 0;
 let dailyReset = Date.now();
 
@@ -14,16 +15,12 @@ export default async function handler(req, res) {
   if (dailyCount >= 500) return res.status(429).json({ error: 'Daily limit reached. Try tomorrow.' });
   dailyCount++;
 
-  const OPENAI_KEY = process.env.OPENAI_API_KEY;
-  if (!OPENAI_KEY) return res.status(500).json({ error: 'OpenAI API key not configured' });
-
   try {
     const { type, userData } = req.body;
     if (!type || !userData) return res.status(400).json({ error: 'Missing data' });
 
     const isWeekly = type === 'weekly';
-    const userSummary = `User: ${userData.name || 'User'}
-Goal: ${userData.goal || 'general fitness'}
+    const userSummary = `Goal: ${userData.goal || 'general fitness'}
 Level: ${userData.level || 'beginner'}
 Current streak: ${userData.streak || 0} days
 Total XP: ${userData.xp || 0}
@@ -66,32 +63,19 @@ Return ONLY a valid JSON object (no markdown, no backticks) with these exact key
 
 Reference their actual numbers. Keep total under 200 words.`;
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${OPENAI_KEY}`
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
+    const out = await aiChat(req, Object.assign({
         messages: [
           { role: 'system', content: 'You are a fitness AI coach. Always return valid JSON when requested.' },
           { role: 'user', content: prompt }
         ],
-        max_tokens: 600,
-        temperature: 0.5,
-        response_format: { type: 'json_object' }
-      })
-    });
-
-    const data = await response.json();
-    if (data.error) return res.status(400).json({ error: data.error.message });
-
-    const text = data.choices?.[0]?.message?.content?.trim() || '{}';
-    const report = JSON.parse(text);
+        maxTokens: 600,
+        temperature: 0.5
+      }, { json: true, privacy: 'personal', vision: false }));
+    const report = out.data || {};
 
     return res.status(200).json({ report });
   } catch (error) {
+    if (error && error.code === 'AI_UNAVAILABLE') return aiErrorResponse(res, error);
     console.error('Report error:', error);
     return res.status(500).json({ error: 'Failed to generate report' });
   }

@@ -1,4 +1,5 @@
-// api/analyze-workout.js — OpenAI workout analysis
+// api/analyze-workout.js — post-workout tips (web 1.5.0: AI router; workout name/level only, free Gemini allowed)
+import { aiChat, aiErrorResponse } from './_lib/ai.js';
 let dailyCount = 0;
 let dailyReset = Date.now();
 
@@ -13,9 +14,6 @@ export default async function handler(req, res) {
   if (now - dailyReset > 86400000) { dailyCount = 0; dailyReset = now; }
   if (dailyCount >= 500) return res.status(429).json({ error: 'Daily limit reached' });
   dailyCount++;
-
-  const OPENAI_KEY = process.env.OPENAI_API_KEY;
-  if (!OPENAI_KEY) return res.status(500).json({ error: 'OpenAI API key not configured' });
 
   try {
     const { workoutName, exercises, duration, difficulty, userLevel, userGoal, totalWorkoutsCompleted } = req.body;
@@ -41,32 +39,19 @@ Give them a brief post-workout analysis. Return ONLY a JSON object:
 
 Keep each field under 25 words. Be specific and actionable.`;
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${OPENAI_KEY}`
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
+    const out = await aiChat(req, Object.assign({
         messages: [
           { role: 'system', content: 'You are a fitness coach. Always return valid JSON.' },
           { role: 'user', content: prompt }
         ],
-        max_tokens: 300,
-        temperature: 0.5,
-        response_format: { type: 'json_object' }
-      })
-    });
-
-    const data = await response.json();
-    if (data.error) return res.status(400).json({ error: data.error.message });
-
-    const text = data.choices?.[0]?.message?.content?.trim() || '{}';
-    const analysis = JSON.parse(text);
+        maxTokens: 300,
+        temperature: 0.5
+      }, { json: true, privacy: 'anonymous', vision: false }));
+    const analysis = out.data || {};
 
     return res.status(200).json({ analysis });
   } catch (error) {
+    if (error && error.code === 'AI_UNAVAILABLE') return aiErrorResponse(res, error);
     console.error('Analysis error:', error);
     return res.status(500).json({ error: 'Analysis failed' });
   }

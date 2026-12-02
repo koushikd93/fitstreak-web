@@ -1,4 +1,5 @@
-// api/analyze-food-text.js — OpenAI text-based food calorie estimator
+// api/analyze-food-text.js — food text → calories (web 1.5.0: AI router; only the food name is sent, so free Gemini is allowed)
+import { aiChat, aiErrorResponse } from './_lib/ai.js';
 let dailyCount = 0;
 let dailyReset = Date.now();
 
@@ -14,9 +15,6 @@ export default async function handler(req, res) {
   if (dailyCount >= 500) return res.status(429).json({ error: 'Daily limit reached. Try tomorrow.' });
   dailyCount++;
 
-  const OPENAI_KEY = process.env.OPENAI_API_KEY;
-  if (!OPENAI_KEY) return res.status(500).json({ error: 'OpenAI API key not configured' });
-
   try {
     const { foodName, quantity } = req.body;
     if (!foodName || typeof foodName !== 'string') {
@@ -26,14 +24,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Food name too long' });
     }
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${OPENAI_KEY}`
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
+    const out = await aiChat(req, Object.assign({
         messages: [
           {
             role: 'system',
@@ -76,20 +67,10 @@ If input is not food or invalid, return:
             content: `Food: ${foodName}\nQuantity: ${quantity || '1 standard serving'}\n\nCalculate calories and macros.`
           }
         ],
-        max_tokens: 250,
-        temperature: 0.3,
-        response_format: { type: 'json_object' }
-      })
-    });
-
-    const data = await response.json();
-    if (data.error) {
-      console.error('OpenAI error:', data.error);
-      return res.status(400).json({ error: data.error.message || 'Could not analyze food' });
-    }
-
-    const text = data.choices?.[0]?.message?.content?.trim() || '{}';
-    const result = JSON.parse(text);
+        maxTokens: 250,
+        temperature: 0.3
+      }, { json: true, privacy: 'anonymous', vision: false }));
+    const result = out.data || {};
 
     if (result.error) {
       return res.status(400).json({ error: result.error });
@@ -109,6 +90,7 @@ If input is not food or invalid, return:
       confidence: result.confidence || 'medium'
     });
   } catch (error) {
+    if (error && error.code === 'AI_UNAVAILABLE') return aiErrorResponse(res, error);
     console.error('Food text analysis error:', error);
     return res.status(500).json({ error: 'Failed to analyze food' });
   }

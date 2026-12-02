@@ -1,4 +1,5 @@
-// api/analyze-posture.js — OpenAI Vision exercise form/posture analysis
+// api/analyze-posture.js — exercise form check from a photo (web 1.5.0: AI router, photos never go to free Gemini)
+import { aiChat, aiErrorResponse } from './_lib/ai.js';
 let dailyCount = 0;
 let dailyReset = Date.now();
 
@@ -14,9 +15,6 @@ export default async function handler(req, res) {
   if (dailyCount >= 200) return res.status(429).json({ error: 'Daily analysis limit reached. Try tomorrow.' });
   dailyCount++;
 
-  const OPENAI_KEY = process.env.OPENAI_API_KEY;
-  if (!OPENAI_KEY) return res.status(500).json({ error: 'OpenAI API key not configured' });
-
   try {
     const { image, mimeType, exerciseName } = req.body;
     if (!image) return res.status(400).json({ error: 'No image provided' });
@@ -25,14 +23,7 @@ export default async function handler(req, res) {
       return res.status(400).json({ error: 'Image too large. Use a smaller photo.' });
     }
 
-    const response = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${OPENAI_KEY}`
-      },
-      body: JSON.stringify({
-        model: 'gpt-4o-mini',
+    const out = await aiChat(req, Object.assign({
         messages: [
           {
             role: 'system',
@@ -82,20 +73,10 @@ Return ONLY a valid JSON object:
             ]
           }
         ],
-        max_tokens: 400,
-        temperature: 0.3,
-        response_format: { type: 'json_object' }
-      })
-    });
-
-    const data = await response.json();
-    if (data.error) {
-      console.error('OpenAI Vision error:', data.error);
-      return res.status(400).json({ error: data.error.message || 'Could not analyze image' });
-    }
-
-    const text = data.choices?.[0]?.message?.content?.trim() || '{}';
-    const result = JSON.parse(text);
+        maxTokens: 400,
+        temperature: 0.3
+      }, { json: true, privacy: 'personal', vision: true }));
+    const result = out.data || {};
 
     if (!result.score && !result.feedback) {
       return res.status(400).json({ error: 'Could not analyze posture. Make sure the photo clearly shows your exercise form.' });
@@ -109,6 +90,7 @@ Return ONLY a valid JSON object:
       tip: result.tip || null
     });
   } catch (error) {
+    if (error && error.code === 'AI_UNAVAILABLE') return aiErrorResponse(res, error);
     console.error('Posture analysis error:', error);
     return res.status(500).json({ error: 'Failed to analyze posture' });
   }

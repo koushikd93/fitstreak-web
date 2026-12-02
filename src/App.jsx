@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
+import { buildPlan, reminderMinutes, formatTime } from "./smartNotify.js";
 
 const FOOD_DB = [
   { name: "Idli (2 pieces)", cal: 130, protein: 4, carbs: 26, fat: 1, category: "breakfast", region: "South India" },
@@ -536,6 +537,23 @@ const getDeviceId=()=>{try{let id=localStorage.getItem("fs-device-id");if(!isUui
 // 1) removes gravity  2) smooths the movement signal  3) counts a step on each peak that is strong
 // enough and 0.25-2 s after the previous one  4) only starts counting after 6 steps in a steady
 // rhythm, so shaking, typing or picking up the phone doesn't add steps  5) fills one missed soft step.
+// GPS distance filter (v1.4.2). Skips poor fixes, smooths the last 4 fixes and only counts distance once
+// the smoothed position has moved at least max(12 m, accuracy) from the last counted point.
+// The old method added every 1 m wobble, so slow walks showed about double the real distance.
+const gpsMeters=(a,b)=>{const R=6371000,r=x=>x*Math.PI/180;const dLa=r(b.lat-a.lat),dLo=r(b.lon-a.lon);const q=Math.sin(dLa/2)**2+Math.cos(r(a.lat))*Math.cos(r(b.lat))*Math.sin(dLo/2)**2;return 2*R*Math.asin(Math.sqrt(q))};
+const gpsStep=(st,f)=>{
+  if(typeof f.acc==="number"&&f.acc>25)return 0;
+  st.buf=(st.buf||[]).concat([f]).slice(-4);
+  const n=st.buf.length;
+  const sm={lat:st.buf.reduce((a,b)=>a+b.lat,0)/n,lon:st.buf.reduce((a,b)=>a+b.lon,0)/n,t:f.t,acc:Math.max(...st.buf.map(b=>typeof b.acc==="number"?b.acc:10))};
+  if(!st.anchor){st.anchor=sm;return 0}
+  const d=gpsMeters(st.anchor,sm),dt=(sm.t-st.anchor.t)/1000;
+  if(dt<=0)return 0;
+  if(d/dt>12){st.anchor=sm;return 0}
+  if(typeof f.speed==="number"&&f.speed>=0&&f.speed<0.4&&d<25)return 0;
+  if(d>=Math.max(12,Math.min(sm.acc,25))){st.m=(st.m||0)+d;st.anchor=sm;return d}
+  return 0;
+};
 const makeStepDetector=()=>{
   let g=9.81,s1=0,s=0,p1=0,p2=0,lastT=0,lastStepT=0,avgPeak=1,avgGap=0,prevGap=0,armed=true,pending=0,walking=false,init=false;
   return(mag,t)=>{
@@ -570,7 +588,70 @@ const makeStepDetector=()=>{
   };
 };
 const buildCloudBackup=user=>{const g=k=>{try{return JSON.parse(localStorage.getItem(k)||"null")}catch{return null}};return{v:1,u:user,measurements:g("fs-measurements"),goal:g("fs-goal"),routine:g("fs-routine"),savedReels:g("fs-saved-reels"),likedReels:g("fs-liked-reels")}};
-const DU={name:"",goal:"",level:"",duration:15,gender:"",sport:"cricket",xp:0,streak:0,longestStreak:0,freezeTokens:1,lastActiveDate:null,lastOpenedDate:null,workoutsCompleted:0,totalMinutes:0,badges:["early_bird"],fitnessAge:0,realAge:0,joinedChallenges:[],shares:0,completedWorkoutIds:[],foodLog:[],foodLogTotal:0,steps:0,stepsGoal:10000,runKm:0,sleepHours:0,sleepGoal:8,sleepLog:[],activityLog:[],onboarded:false};
+// ── Personal coach helpers (v1.5.0) ── all local, nothing leaves the phone except what Pro AI calls send
+const dayKey=d=>{const x=new Date(d);return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0")};
+const weekStartKey=d=>{const x=new Date(d);x.setHours(0,0,0,0);x.setDate(x.getDate()-((x.getDay()+6)%7));return dayKey(x)};
+const REM_TIMES=Array.from({length:29},(_,i)=>{const m=420+i*30;return String(Math.floor(m/60)).padStart(2,"0")+":"+String(m%60).padStart(2,"0")});
+// Last 7 days, oldest → today: workouts from activityLog, steps/sleep/run from the saved daily totals
+const buildDays=(u)=>{
+  const log=u.activityLog||[];const stats=u.dayStats||[];const out=[];const WD=["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
+  for(let i=6;i>=0;i--){
+    const d=new Date();d.setDate(d.getDate()-i);const k=dayKey(d);
+    const ws=log.filter(a=>a&&a.type==="workout"&&a.date&&dayKey(a.date)===k);
+    const st=i===0?{s:u.steps||0,sl:u.sleepHours||0,r:u.runKm||0}:(stats.find(x=>x&&x.d===k)||{});
+    out.push({k,d:WD[d.getDay()],w:ws.length,m:ws.reduce((a,b)=>a+Number(b.value||0),0),s:st.s||0,r:st.r||0,sl:st.sl||0});
+  }
+  return out;
+};
+// Today's mission adapts to how recent workouts felt. It never changes the level the user chose.
+const LEVELS=["beginner","intermediate","advanced"];
+const pickMission=(u,tweak)=>{
+  const b=Math.max(0,LEVELS.indexOf(u.level||"beginner"));
+  const ef=(u.effortLog||[]).filter(x=>x&&x.d&&Date.now()-new Date(x.d).getTime()<7*864e5).slice(0,2).map(x=>x.e);
+  let li=b,adj=null;
+  if(ef.length===2&&ef[0]==="easy"&&ef[1]==="easy"&&b<2){li=b+1;adj="up"}
+  else if(ef[0]==="hard"){adj="down"}
+  else if(tweak==="easier"){adj="rest"}
+  else if(tweak==="harder"){adj="more"}
+  const lvl=WORKOUTS_DB.filter(w=>w.difficulty===LEVELS[li]);
+  const pool=lvl.length?lvl:WORKOUTS_DB;
+  const dayNum=Math.floor((Date.now()-new Date().getTimezoneOffset()*60000)/86400000);
+  let mission=pool[dayNum%pool.length];
+  if(adj==="down"||adj==="rest"||adj==="more"){
+    const sorted=[...pool].sort((a,c)=>a.duration-c.duration);
+    const target=adj==="more"?sorted[sorted.length-1].duration:sorted[0].duration;
+    const pick=sorted.filter(w=>w.duration===target);
+    mission=pick[dayNum%pick.length];
+  }
+  return{mission,adj};
+};
+const COACH_TIPS={
+  en:["Drink a glass of water before your workout.","Add protein to one meal today: dal, paneer, eggs, curd or chana.","A 10-minute walk after meals helps digestion.","Take the stairs once today. Easy steps, strong legs.","Sit tall: shoulders back, screen at eye level.","Aim for 7+ hours of sleep. Muscles grow while you rest.","Stretch your hips and hamstrings for 2 minutes tonight.","Get 10 minutes of morning sunlight for better mood and sleep."],
+  hi:["Workout se pehle ek glass paani piyo.","Aaj ek meal mein protein add karo: dal, paneer, ande, dahi ya chana.","Khaane ke baad 10 minute walk, digestion ke liye best.","Aaj ek baar lift ki jagah seedhiyan lo.","Seedhe baitho: kandhe peeche, screen aankhon ke level par.","7+ ghante ki neend lo. Muscles aaram mein bante hain.","Raat ko 2 minute hips aur hamstrings stretch karo.","Subah 10 minute dhoop lo, mood aur neend dono better."],
+};
+const COACH_MILES=[3,7,14,21,30,50,75,100,150,200,250,300,365];
+// Free, offline coach note. Always positive.
+const localCoachNote=(u,days,lang,done,mission)=>{
+  const hi=lang==="hi";const n=String(u.name||"").trim().split(/\s+/)[0]||"";const nm=n?", "+n:"";
+  const today=days[days.length-1]||{};const wk=days.reduce((a,d)=>a+d.w,0);const st=u.streak||0;
+  const dayNum=Math.floor((Date.now()-new Date().getTimezoneOffset()*60000)/86400000);
+  const micro=COACH_TIPS[hi?"hi":"en"][dayNum%8];
+  const ef=(u.effortLog||[])[0];const recentHard=ef&&ef.e==="hard"&&Date.now()-new Date(ef.d).getTime()<2*864e5;
+  const lastW=[...days].reverse().findIndex(d=>d.w>0);const hr=new Date().getHours();
+  const dur=mission?mission.duration:15;const goal=u.stepsGoal||10000;
+  const T=(h,m,hh,mh)=>({headline:hi?hh:h,message:hi?mh:m,micro});
+  if(done)return T("Today's win is in ✅",`${st}-day streak${nm}! Now help your body recover: water, a little stretching and a good night's sleep.`,"Aaj ki jeet ho gayi ✅",`${st}-din ki streak${nm}! Ab body ko recover karne do: paani, thodi stretching aur achhi neend.`);
+  if(!(u.workoutsCompleted>0))return T("Your first step starts today \u{1F331}",`Today's mission is just ${dur} minutes, no equipment. That's all it takes to light your first streak${nm}.`,"Pehla step aaj \u{1F331}",`Aaj ka mission sirf ${dur} minute ka hai, koi equipment nahi. Bas itne se aapki pehli streak shuru${nm}.`);
+  if(today.sl>0&&today.sl<6)return T("Go gentle today \u{1F634}",`You slept ${today.sl} hours. A lighter session and an early night will feel better than pushing hard.`,"Aaj halka rakho \u{1F634}",`Aap ${today.sl} ghante soye. Halka session aur jaldi sona, zyada push karne se better rahega.`);
+  if(recentHard)return T("Lighter mission today \u{1F33F}","Your last workout felt tough, so today's mission is shorter. Showing up matters more than going hard.","Aaj halka mission \u{1F33F}","Pichla workout tough laga, isliye aaj ka mission chhota hai. Roz aana, zyada zor lagane se zyada zaroori hai.");
+  if(st>0&&lastW<=1&&lastW>=0&&COACH_MILES.includes(st+1))return T(`Day ${st+1} is one workout away \u{1F3C6}`,`A ${st+1}-day streak is a real milestone${nm}. Today's ${dur}-minute mission gets you there.`,`Day ${st+1} bas ek workout door \u{1F3C6}`,`${st+1}-din ki streak ek bada milestone hai${nm}. Aaj ka ${dur}-minute mission aapko wahan le jayega.`);
+  if(lastW<0||lastW>=2)return T("Fresh start today ☀️",`Your progress is safe${nm}. One short workout today brings your rhythm back.`,"Aaj fresh start ☀️",`Aapki progress safe hai${nm}. Aaj ek chhota workout aur rhythm wapas.`);
+  if(hr>=17&&(today.s||0)<goal*0.5)return T("An evening walk would be perfect \u{1F6B6}",`You're at ${(today.s||0).toLocaleString()} steps. A 15-minute walk after dinner adds about 2,000 easy steps.`,"Evening walk perfect rahegi \u{1F6B6}",`Abhi ${(today.s||0).toLocaleString()} steps hain. Dinner ke baad 15 minute walk se lagbhag 2,000 steps aur.`);
+  if(wk>=3)return T(`Strong week: ${wk} workouts \u{1F4AA}`,"You're building a real habit. Today's mission keeps the momentum going.",`Strong hafta: ${wk} workouts \u{1F4AA}`,"Aap ek asli habit bana rahe ho. Aaj ka mission momentum banaye rakhega.");
+  if(st>0)return T("Keep the fire going \u{1F525}",`${st} days strong${nm}. ${dur} minutes today and it becomes ${st+1}.`,"Aag jalti rahe \u{1F525}",`${st} din strong${nm}. Aaj ${dur} minute aur ho jayega ${st+1}.`);
+  return T("A good day to start \u{1F525}","Pick today's mission. One workout lights a new streak.","Shuru karne ka achha din \u{1F525}","Aaj ka mission chuno. Ek workout aur nayi streak shuru.");
+};
+const DU={name:"",goal:"",level:"",duration:15,gender:"",sport:"cricket",xp:0,streak:0,longestStreak:0,freezeTokens:1,lastActiveDate:null,lastOpenedDate:null,workoutsCompleted:0,totalMinutes:0,badges:["early_bird"],fitnessAge:0,realAge:0,joinedChallenges:[],shares:0,completedWorkoutIds:[],foodLog:[],foodLogTotal:0,steps:0,stepsGoal:10000,runKm:0,sleepHours:0,sleepGoal:8,sleepLog:[],activityLog:[],dayStats:[],effortLog:[],coachMemory:[],coachPrefs:{time:"auto",lang:"en",morning:true},onboarded:false};
 
 export default function App(){
   const[u,setU]=useState(DU);
@@ -707,7 +788,9 @@ export default function App(){
     // Reset daily counters ONLY if last opened date differs from today
     // This prevents resets on every refresh
     if(lod&&lod!==td){
-      s.foodLog=[];s.foodLogTotal=0;s.steps=0;s.runKm=0;s.sleepHours=0;
+      // v1.5.0: keep the last 14 days of totals so the coach can see the week
+      try{const pd={d:dayKey(s.lastOpenedDate),s:s.steps||0,sl:s.sleepHours||0,r:s.runKm||0,k:s.foodLogTotal||0};s.dayStats=[...(s.dayStats||[]).filter(x=>x&&x.d!==pd.d),pd].slice(-14)}catch{}
+      s.foodLog=[];s.foodLogTotal=0;s.steps=0;s.stepsManual=0;s.runKm=0;s.sleepHours=0;
     }
     
     // Always update lastOpenedDate to today so next refresh won't reset
@@ -726,7 +809,7 @@ export default function App(){
 
   const addFood=f=>{setU(x=>{const nl=[{...f,date:new Date().toISOString(),id:Date.now()},...(x.foodLog||[])];const nb=[...x.badges];if(nl.length>=10&&!nb.includes("food_tracker"))nb.push("food_tracker");return{...x,foodLog:nl,foodLogTotal:(x.foodLogTotal||0)+f.cal,badges:nb}});axp(5);setPop({type:"food",f})};
 
-  const logAct=(type,val)=>{const v=Number(val);const e={type,value:v,date:new Date().toISOString()};setU(x=>{const nl=[e,...(x.activityLog||[])];if(type==="walk")return{...x,steps:(x.steps||0)+v,activityLog:nl};if(type==="run")return{...x,runKm:Math.round(((x.runKm||0)+v)*100)/100,activityLog:nl};if(type==="sleep")return{...x,sleepHours:v,sleepLog:[e,...(x.sleepLog||[]).slice(0,6)],activityLog:nl};return x});axp(type==="sleep"?10:15)};
+  const logAct=(type,val)=>{const v=Number(val);const e={type,value:v,date:new Date().toISOString()};setU(x=>{const nl=[e,...(x.activityLog||[])];if(type==="walk")return{...x,steps:(x.steps||0)+v,stepsManual:(x.stepsManual||0)+v,activityLog:nl};if(type==="run")return{...x,runKm:Math.round(((x.runKm||0)+v)*100)/100,activityLog:nl};if(type==="sleep")return{...x,sleepHours:v,sleepLog:[e,...(x.sleepLog||[]).slice(0,6)],activityLog:nl};return x});axp(type==="sleep"?10:15)};
 
   // ── Wake Lock to keep screen on during tracking ──
   const requestWakeLock=async()=>{
@@ -781,22 +864,17 @@ export default function App(){
     if(hasBgRun()){let ok=false;try{ok=localStorage.getItem("fs-bgloc-ok")==="1"}catch{}if(!ok){setLocDisc(true);return}setRunStarting(true);nativeSend({type:"runStart",mode:"run"});return}
     if(!navigator.geolocation){alert("GPS not available.");return}
     setRunActive(true);setRunDist(0);setRunTime(0);
-    runDistRef.current=0;lastPosRef.current=null;
+    runDistRef.current=0;lastPosRef.current={m:0,buf:[],anchor:null};
     requestWakeLock(); // Keep screen on during run
     geoWatchRef.current=navigator.geolocation.watchPosition(
       (pos)=>{
-        const{latitude:lat,longitude:lon,accuracy}=pos.coords;
-        // Skip very inaccurate readings (>50m accuracy)
-        if(accuracy>50)return;
-        if(lastPosRef.current){
-          const d=haversine(lastPosRef.current.lat,lastPosRef.current.lon,lat,lon);
-          // Accept movement between 1m and 200m per reading (filter GPS jitter and jumps)
-          if(d>0.001&&d<0.2){
-            runDistRef.current=Math.round((runDistRef.current+d)*1000)/1000;
-            setRunDist(runDistRef.current);
-          }
+        const{latitude:lat,longitude:lon,accuracy,speed}=pos.coords;
+        if(!lastPosRef.current||!lastPosRef.current.buf)lastPosRef.current={m:0,buf:[],anchor:null};
+        const added=gpsStep(lastPosRef.current,{lat,lon,acc:accuracy,speed,t:pos.timestamp||Date.now()});
+        if(added>0){
+          runDistRef.current=Math.round(lastPosRef.current.m)/1000;
+          setRunDist(runDistRef.current);
         }
-        lastPosRef.current={lat,lon};
       },
       (err)=>{
         console.warn("GPS error:",err);
@@ -822,7 +900,9 @@ export default function App(){
 
   // ── NATIVE TRACKING (Android app 1.2.0+): Health Connect steps + locked-screen GPS runs ──
   // Old app versions don't set these flags, so the web counter/GPS above keeps working there.
-  const[hc,setHc]=useState({available:false,granted:false,steps:0,needsUpdate:false,checked:false});
+  const[hc,setHc]=useState({available:false,granted:false,steps:0,needsUpdate:false,checked:false,sources:0,updatedAt:0});
+  const[hcBusy,setHcBusy]=useState(false);
+  const refreshHC=()=>{setHcBusy(true);nativeSend({type:"hcReadSteps"});setTimeout(()=>setHcBusy(false),8000)};
   const[runStarting,setRunStarting]=useState(false);
   const[locDisc,setLocDisc]=useState(false); // Google Play "prominent disclosure" before background location
   const acceptLocDisc=()=>{try{localStorage.setItem("fs-bgloc-ok","1")}catch{}setLocDisc(false);setRunStarting(true);nativeSend({type:"runStart",mode:"run"})};
@@ -837,8 +917,10 @@ export default function App(){
       if(!d||!d.type)return;
       if(d.type==="hcResult"){
         const steps=Math.max(0,Math.round(Number(d.steps)||0));
-        setHc({available:!!d.available,granted:!!d.granted,steps,needsUpdate:!!d.needsUpdate,checked:true});
-        if(d.granted&&steps>0)setU(x=>x.onboarded&&steps>(x.steps||0)?{...x,steps}:x);
+        setHcBusy(false);
+        setHc({available:!!d.available,granted:!!d.granted,steps,needsUpdate:!!d.needsUpdate,checked:true,sources:Number(d.sources)||0,updatedAt:Date.now()});
+        // Today's total = phone steps + steps added by hand. It can go down when the phone corrects itself.
+        if(d.granted&&d.ok!==false)setU(x=>{if(!x.onboarded)return x;const t=steps+(x.stepsManual||0);return t!==(x.steps||0)?{...x,steps:t}:x});
       }
       if(d.type==="runUpdate"){
         setRunStarting(false);
@@ -1004,96 +1086,27 @@ export default function App(){
   // ── NOTIFICATIONS SYSTEM ──
   // Schedules local notifications via native bridge (only works in installed app, not browser)
   // Smart messages based on streak, trial status, and sport preference
-  const NOTIF_QUOTES_CRICKET=[
-    "🏏 Kohli wakes up early to train. What's your excuse?",
-    "🏏 Sachin played for 24 years. Today's workout takes 15 mins.",
-    "🏏 MS Dhoni: 'Process is more important than results.' Show up today.",
-    "🏏 Bumrah's core is built daily. Yours can be too.",
-  ];
-  const NOTIF_QUOTES_FOOTBALL=[
-    "⚽ Ronaldo trained on Christmas. What's your excuse?",
-    "⚽ Messi: 'You have to fight for your dream.' Fight today.",
-    "⚽ Mbappé sprints daily. Move your body, even for 15 mins.",
-    "⚽ Chhetri scores at 39. Age is a number — start now.",
-  ];
-  const NOTIF_QUOTES_TENNIS=[
-    "🎾 Nadal: 'I didn't have talent, I had tenacity.' Be tenacious today.",
-    "🎾 Federer practices what he hates most. Do the hard rep.",
-    "🎾 Djokovic eats clean 365 days. Make a healthy choice today.",
-  ];
-  const NOTIF_QUOTES_DEFAULT=[
-    "🔥 Don't break your streak. 15 minutes is all it takes.",
-    "💪 Champions train on days they don't feel like it.",
-    "⚡ Sweat now, flex later. Open the app.",
-    "🏆 Your only competition is yesterday's you.",
-  ];
-  
-  const getMotivQuote=(sport)=>{
-    const pool=sport==="cricket"?NOTIF_QUOTES_CRICKET:sport==="football"?NOTIF_QUOTES_FOOTBALL:sport==="tennis"?NOTIF_QUOTES_TENNIS:NOTIF_QUOTES_DEFAULT;
-    return pool[Math.floor(Math.random()*pool.length)];
+  // v1.5.0 smart reminders, built by src/smartNotify.js from the user's own habits (always positive, max 2 a day)
+  const workoutTimesOf=(x)=>(x.activityLog||[]).filter(a=>a&&a.type==="workout"&&a.date).map(a=>a.date).sort().reverse().slice(0,10);
+  const notifState=()=>{
+    const td=new Date().toDateString();const cp=challengeProgress();const cpr=u.coachPrefs||{};
+    return{name:u.name,streak:u.streak||0,longestStreak:u.longestStreak||0,workoutsCompleted:u.workoutsCompleted||0,lastActiveDate:u.lastActiveDate,
+      doneToday:!!u.lastActiveDate&&new Date(u.lastActiveDate).toDateString()===td,workoutTimes:workoutTimesOf(u),stepsToday:u.steps||0,stepsGoal:u.stepsGoal||10000,
+      sport:u.sport,isPro,trialEndsAt:proStatus.tier==="trial"&&proStatus.start?proStatus.start+7*86400000:null,
+      challenge:cp&&cp.started&&!cp.done?{left:cp.left}:null,
+      prefs:{time:cpr.time&&cpr.time!=="auto"?cpr.time:null,lang:cpr.lang==="hi"?"hi":"en",morning:cpr.morning!==false}};
   };
-  
-  // Schedule notifications for next 7 days based on user state
   const scheduleSmartNotifications=(extra=[])=>{
     if(!window.ReactNativeWebView||!window.__FITSTREAK_NOTIFICATIONS__)return;
     try{
-      const notifications=[];
-      const now=new Date();
-      const sport=u.sport||"default";
-      
-      // Schedule daily 7 PM workout reminder for next 7 days
-      for(let day=0;day<7;day++){
-        const fireDate=new Date(now);
-        fireDate.setDate(fireDate.getDate()+day);
-        fireDate.setHours(19,0,0,0); // 7:00 PM
-        if(fireDate<=now)continue; // skip past times
-        
-        notifications.push({
-          identifier:`daily-${day}`,
-          title:"FitStreak",
-          body:getMotivQuote(sport),
-          fireDate:fireDate.toISOString()
-        });
-      }
-      
-      // Trial expiry warning (if applicable)
-      if(proStatus.tier==="trial"&&trialDaysLeft>0&&trialDaysLeft<=2){
-        const expiryDate=new Date(proStatus.start+7*86400000-3600000); // 1h before expiry
-        if(expiryDate>now){
-          notifications.push({
-            identifier:"trial-expiry",
-            title:"⏳ FitStreak Pro Trial Ending",
-            body:`Your free trial ends soon. Subscribe ₹599/yr to keep AI features.`,
-            fireDate:expiryDate.toISOString()
-          });
-        }
-      }
-      
-      // Streak protection (8 PM if user hasn't worked out today)
-      const td=new Date().toDateString();
-      const la=u.lastActiveDate?new Date(u.lastActiveDate).toDateString():null;
-      if(la!==td&&u.streak>0){
-        const protectDate=new Date(now);
-        protectDate.setHours(20,0,0,0);
-        if(protectDate>now){
-          notifications.push({
-            identifier:"streak-protect",
-            title:`🔥 Save your ${u.streak}-day streak!`,
-            body:"4 hours left. A 15-min workout protects your streak.",
-            fireDate:protectDate.toISOString()
-          });
-        }
-      }
-      
-      // Extra one-off items (e.g. the 5-sec test) are sent WITH the daily list,
-      // because native cancels everything before scheduling a new list.
+      const notifications=buildPlan(notifState(),new Date()).map(n=>({identifier:n.identifier,title:n.title,body:n.body,fireDate:n.fireDate}));
+      // Extra one-off items (e.g. the 5-sec test) are sent WITH the list, because native cancels everything before scheduling a new list.
       if(Array.isArray(extra)&&extra.length)notifications.push(...extra);
-      window.ReactNativeWebView.postMessage(JSON.stringify({
-        type:"scheduleNotifications",
-        notifications
-      }));
+      window.ReactNativeWebView.postMessage(JSON.stringify({type:"scheduleNotifications",notifications}));
     }catch(e){console.warn("Notif schedule failed:",e)}
   };
+  const notifRef=useRef(null);
+  notifRef.current=scheduleSmartNotifications;
   
   // Diagnostic: schedule a one-off notification 5 seconds in the future.
   // Used in Profile screen to verify notifications actually fire on user's device.
@@ -1122,7 +1135,7 @@ export default function App(){
   // ── APP UPDATE BANNER ──
   // Increment APP_VERSION when you push significant updates. Users will see a banner
   // to refresh the app. They tap "Update" → page reloads → fresh code from Vercel.
-  const APP_VERSION="1.4.1"; // bump this when pushing major updates
+  const APP_VERSION="1.5.0"; // bump this when pushing major updates
   const[showUpdateBanner,setShowUpdateBanner]=useState(false);
   useEffect(()=>{
     try{
@@ -1177,8 +1190,6 @@ export default function App(){
     window.addEventListener("message",handler);
     document.addEventListener("message",handler);
     
-    // Also try scheduling on open (no-op if no permission — native silently fails)
-    setTimeout(()=>scheduleSmartNotifications(),2000);
     
     return()=>{window.removeEventListener("message",handler);document.removeEventListener("message",handler)};
   },[u.onboarded,scr]);
@@ -1459,7 +1470,107 @@ export default function App(){
     }
   };
 
-  // ── AI COACH CHAT ──
+  // ── PERSONAL MENTOR (v1.5.0) ── coach note, adaptive mission, weekly review + challenge, coach memory
+  const[coachBusy,setCoachBusy]=useState(false);
+  const[coachErr,setCoachErr]=useState("");
+  const[weeklyBusy,setWeeklyBusy]=useState(false);
+  const[weeklyErr,setWeeklyErr]=useState("");
+  const[memOpen,setMemOpen]=useState(false);
+  const coachTriedRef=useRef("");
+  const coachLang=(u.coachPrefs&&u.coachPrefs.lang)==="hi"?"hi":"en";
+  const isDoneToday=()=>!!u.lastActiveDate&&new Date(u.lastActiveDate).toDateString()===new Date().toDateString();
+  const todayTweak=()=>u.coachNote&&u.coachNote.date===dayKey(new Date())&&u.coachNote.source==="ai"?u.coachNote.tweak:null;
+  // Weekly challenge progress (counts only this challenge's week)
+  const challengeProgress=()=>{
+    const c=u.weekChallenge;if(!c||!c.week)return null;
+    const cur=weekStartKey(new Date());if(c.week<cur)return null;
+    const started=c.week<=cur;const today=dayKey(new Date());
+    const wks=(u.activityLog||[]).filter(a=>a&&a.type==="workout"&&a.date&&weekStartKey(a.date)===c.week).length;
+    const goal=Number(c.stepsGoal)||8000;let sd=0;
+    if(started){(u.dayStats||[]).forEach(x=>{if(x&&x.d>=c.week&&x.d<today&&(x.s||0)>=goal)sd++});if((u.steps||0)>=goal)sd++}
+    const tw=Number(c.workouts)||3,tsd=Number(c.stepsDays)||0;
+    const end=new Date(c.week+"T00:00:00");end.setDate(end.getDate()+7);
+    return{c,started,wks,tw,sd,tsd,goal,done:wks>=tw&&sd>=tsd,left:Math.max(0,tw-wks),daysLeft:Math.max(0,Math.ceil((end.getTime()-Date.now())/864e5))};
+  };
+  // What the AI coach sees: numbers only, no name, no photos
+  const buildSnapshot=()=>{
+    const days=buildDays(u);const now=new Date();const{mission}=pickMission(u,todayTweak());
+    const a=Number(u.realAge)||0;const ageBand=!a?"unknown":a<25?"18-24":a<35?"25-34":a<45?"35-44":"45+";
+    const byWeek={};(u.activityLog||[]).forEach(x=>{if(x&&x.type==="workout"&&x.date){const k=weekStartKey(x.date);byWeek[k]=(byWeek[k]||0)+1}});
+    const cp=challengeProgress();
+    return{v:1,profile:{goal:u.goal||"",level:u.level||"beginner",sport:u.sport||"",ageBand},
+      streak:u.streak||0,longestStreak:u.longestStreak||0,workoutsCompleted:u.workoutsCompleted||0,lvl:Math.floor((u.xp||0)/500)+1,
+      weekday:["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"][now.getDay()],
+      localTime:String(now.getHours()).padStart(2,"0")+":"+String(now.getMinutes()).padStart(2,"0"),
+      today:{workoutDone:isDoneToday(),steps:u.steps||0,sleep:u.sleepHours||0,kcal:u.foodLogTotal||0},
+      days:days.map(d=>({d:d.d,w:d.w,m:d.m,s:d.s,r:d.r,sl:d.sl})),
+      effort:(u.effortLog||[]).slice(0,5).map(x=>x.e),
+      mission:mission?{name:mission.name,duration:mission.duration,difficulty:mission.difficulty}:null,
+      challenge:cp?{text:cp.c.text,progress:`${cp.wks}/${cp.tw} workouts, ${cp.sd}/${cp.tsd} step days`}:null,
+      bestWeek:Math.max(0,...Object.values(byWeek)),memory:(u.coachMemory||[]).slice(0,12),lang:coachLang};
+  };
+  const fetchCoachNote=async(manual)=>{
+    if(!isPro||coachBusy)return;
+    setCoachBusy(true);setCoachErr("");
+    try{
+      const r=await fetch("/api/coach",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"note",snapshot:buildSnapshot(),deviceId:getDeviceId()})});
+      const d=await r.json().catch(()=>({}));
+      if(r.ok&&d.note&&d.note.headline)setU(x=>({...x,coachNote:{...d.note,date:dayKey(new Date()),source:"ai",at:Date.now()}}));
+      else if(manual)setCoachErr(d.error||"Your coach is busy right now. Try again in a minute.");
+    }catch{if(manual)setCoachErr("No internet. Showing today's tip instead.")}
+    setCoachBusy(false);
+  };
+  // Pro: one fresh AI note per day, fetched quietly after the app opens
+  useEffect(()=>{
+    if(scr!=="app"||!u.onboarded||!isPro)return;
+    const today=dayKey(new Date());
+    if(u.coachNote&&u.coachNote.date===today&&u.coachNote.source==="ai")return;
+    if(coachTriedRef.current===today)return;
+    coachTriedRef.current=today;
+    const t=setTimeout(()=>fetchCoachNote(false),1500);
+    return()=>clearTimeout(t);
+  },[scr,u.onboarded,isPro]);
+  const todayCoach=(mission)=>{
+    const done=isDoneToday();const days=buildDays(u);
+    const ai=u.coachNote&&u.coachNote.date===dayKey(new Date())&&u.coachNote.source==="ai"?u.coachNote:null;
+    const loc=localCoachNote(u,days,coachLang,done,mission);
+    if(done||!ai)return{...loc,micro:(ai&&ai.micro)||loc.micro,ai:false};
+    return{headline:ai.headline,message:ai.message,micro:ai.micro||loc.micro,ai:true};
+  };
+  const fetchWeekly=async()=>{
+    if(weeklyBusy)return;
+    setWeeklyBusy(true);setWeeklyErr("");
+    try{
+      const r=await fetch("/api/coach",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"weekly",snapshot:buildSnapshot(),deviceId:getDeviceId()})});
+      const d=await r.json().catch(()=>({}));
+      if(r.ok&&d.review&&d.review.title)setU(x=>({...x,weeklyReview:{...d.review,week:weekStartKey(new Date()),at:Date.now()}}));
+      else setWeeklyErr(d.error||"Could not create your review. Please try again.");
+    }catch{setWeeklyErr("No internet connection. Please try again.")}
+    setWeeklyBusy(false);
+  };
+  // Accepted on a Sunday → the challenge is for the week starting tomorrow
+  const acceptChallenge=()=>{
+    const r=u.weeklyReview;if(!r||!r.challenge)return;
+    const now=new Date();const wk=now.getDay()===0?weekStartKey(new Date(now.getTime()+864e5)):weekStartKey(now);
+    setU(x=>({...x,weekChallenge:{...r.challenge,week:wk,accepted:Date.now(),claimed:false}}));
+  };
+  const claimChallenge=()=>{const cp=challengeProgress();if(!cp||!cp.done||cp.c.claimed)return;setU(x=>({...x,weekChallenge:{...x.weekChallenge,claimed:true}}));axp(50)};
+  const rateEffort=(e)=>{const w=pop&&pop.w;setU(x=>({...x,effortLog:[{d:new Date().toISOString(),id:w?w.id:null,e},...(x.effortLog||[])].slice(0,20)}));setPop(p=>p?{...p,rated:e}:p)};
+  const forgetMemory=(i)=>setU(x=>({...x,coachMemory:(x.coachMemory||[]).filter((_,j)=>j!==i)}));
+  const setCoachPref=(k,v)=>setU(x=>({...x,coachPrefs:{...(x.coachPrefs||{}),[k]:v}}));
+  // Reschedule smart reminders whenever something that changes them happens (and when the app goes to the background)
+  useEffect(()=>{
+    if(!window.ReactNativeWebView||!u.onboarded||scr!=="app")return;
+    const t=setTimeout(()=>{if(notifRef.current)notifRef.current()},2500);
+    return()=>clearTimeout(t);
+  },[scr,u.onboarded,u.workoutsCompleted,u.lastActiveDate,u.streak,isPro,proStatus.tier,JSON.stringify(u.coachPrefs||{}),u.weekChallenge&&u.weekChallenge.week,u.weekChallenge&&u.weekChallenge.claimed]);
+  useEffect(()=>{
+    const h=()=>{if(document.visibilityState==="hidden"&&notifRef.current)notifRef.current()};
+    document.addEventListener("visibilitychange",h);
+    return()=>document.removeEventListener("visibilitychange",h);
+  },[]);
+
+  // ── AI COACH CHAT ── (v1.5.0: sends this week's numbers + what the user asked the coach to remember)
   const sendChatMessage=async(message)=>{
     if(!message.trim()||chatLoading)return;
     const userMsg={role:"user",content:message,time:Date.now()};
@@ -1467,25 +1578,27 @@ export default function App(){
     setChatMessages(newMessages);
     setChatInput("");
     setChatLoading(true);
-    try{localStorage.setItem("fs-chat",JSON.stringify(newMessages))}catch{}
+    try{localStorage.setItem("fs-chat",JSON.stringify(newMessages.slice(-60)))}catch{}
     try{
-      const userContext=`User context: Name=${u.name||"User"}, Goal=${u.goal||"general fitness"}, Level=${u.level||"beginner"}, Streak=${u.streak||0} days, Total XP=${u.xp||0}, Today's steps=${u.steps||0}, Today's calories=${u.foodLogTotal||0}`;
       const resp=await fetch("/api/ai-coach",{
         method:"POST",headers:{"Content-Type":"application/json"},
-        body:JSON.stringify({message,context:userContext,history:newMessages.slice(-6).map(m=>({role:m.role,content:m.content}))})
+        body:JSON.stringify({message,snapshot:buildSnapshot(),deviceId:getDeviceId(),history:newMessages.slice(-8).map(m=>({role:m.role,content:m.content}))})
       });
-      const data=await resp.json();
-      if(data.error){
-        const errMsg={role:"assistant",content:"Sorry, I'm having trouble right now. Try again in a moment.",time:Date.now()};
+      const data=await resp.json().catch(()=>({}));
+      if(!resp.ok||data.error||!data.reply){
+        const errMsg={role:"assistant",content:typeof data.error==="string"&&data.error?data.error:"Sorry, I'm having trouble right now. Try again in a moment.",time:Date.now(),err:true};
         setChatMessages([...newMessages,errMsg]);
       }else{
-        const aiMsg={role:"assistant",content:data.reply,time:Date.now()};
+        const cur=u.coachMemory||[];
+        const noted=(Array.isArray(data.remember)?data.remember:[]).map(s=>String(s||"").trim().slice(0,90)).filter(s=>s&&!cur.some(c=>c.toLowerCase()===s.toLowerCase()));
+        if(noted.length)setU(x=>({...x,coachMemory:[...(x.coachMemory||[]),...noted].slice(-12)}));
+        const aiMsg={role:"assistant",content:data.reply,time:Date.now(),noted};
         const updated=[...newMessages,aiMsg];
         setChatMessages(updated);
-        try{localStorage.setItem("fs-chat",JSON.stringify(updated))}catch{}
+        try{localStorage.setItem("fs-chat",JSON.stringify(updated.slice(-60)))}catch{}
       }
     }catch(e){
-      const errMsg={role:"assistant",content:"Connection failed. Check your internet and try again.",time:Date.now()};
+      const errMsg={role:"assistant",content:"Connection failed. Check your internet and try again.",time:Date.now(),err:true};
       setChatMessages([...newMessages,errMsg]);
     }
     setChatLoading(false);
@@ -1643,10 +1756,10 @@ export default function App(){
     const segColor=i=>doneDays[i]?"#FF6B35":i===wd?"#FFB84D":i<wd?"#3A3542":"rgba(255,255,255,0.1)";
     const ringLabel="This week: "+DN.map((d,i)=>d+(doneDays[i]?" done":i===wd?" is today":i<wd?" missed":" ahead")).join(", ");
     // Today's mission: one workout at the user's level, changes daily
-    const lvlList=WORKOUTS_DB.filter(w=>w.difficulty===(u.level||"beginner"));
-    const pool=lvlList.length?lvlList:WORKOUTS_DB;
-    const dayNum=Math.floor((Date.now()-new Date().getTimezoneOffset()*60000)/86400000);
-    const mission=pool[dayNum%pool.length];
+    // v1.5.0: adapts to how recent workouts felt and to the Pro coach's tweak for today
+    const{mission,adj:madj}=pickMission(u,todayTweak());
+    const coach=todayCoach(mission);
+    const cp=challengeProgress();
     // Level from XP (500 XP per level)
     const lvl=Math.floor((u.xp||0)/500)+1;
     // Today's vitals
@@ -1715,12 +1828,43 @@ export default function App(){
             <span style={{fontSize:12,fontWeight:700,color:"#FFB84D"}}>+{mission.xp} XP</span>
           </div>
           <h2 style={{fontSize:22,lineHeight:"28px",fontWeight:700,color:"#F5F2EE"}}>{mission.name}</h2>
+          {madj&&<span style={{alignSelf:"flex-start",fontSize:11,fontWeight:600,color:madj==="up"||madj==="more"?"#7BD88F":"#8CC8FF",background:madj==="up"||madj==="more"?"rgba(123,216,143,0.12)":"rgba(140,200,255,0.12)",borderRadius:10,padding:"3px 8px"}}>{madj==="up"?"Stepped up for you \u{1F4AA}":madj==="more"?"Coach's pick: a longer session":madj==="rest"?"Coach's pick: lighter today \u{1F33F}":"Lighter today, adjusted for you \u{1F33F}"}</span>}
           <p style={{fontSize:13,lineHeight:"18px",color:"#B4AEB8"}}>{mission.duration} min · {mission.exercises.length} exercises · no equipment</p>
         </div>
         <button onClick={()=>{setWa(mission);setEi(0);setTab("wo")}} style={{height:52,borderRadius:16,background:"#FF6B35",border:"none",color:"#1B0D06",display:"flex",alignItems:"center",justifyContent:"center",gap:8,fontSize:16,fontWeight:700,cursor:"pointer"}}>
           <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" style={{fill:"#1B0D06"}}><path d="M8 5l11 7-11 7z"/></svg>
           <span>Start workout</span>
         </button>
+      </div>}
+
+      {/* Your coach (v1.5.0): free daily note for everyone, personal AI note for Pro */}
+      <div style={{...SURF,borderRadius:20,padding:16,marginBottom:12,background:coach.ai?"radial-gradient(circle at 90% 0%, rgba(140,200,255,0.14), rgba(140,200,255,0) 60%), #16141B":SURF.background}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginBottom:6,minHeight:32}}>
+          <span style={{fontSize:11,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8"}}>{"YOUR COACH"}{coach.ai?" · PERSONAL":""}</span>
+          {isPro
+            ?<button onClick={()=>fetchCoachNote(true)} disabled={coachBusy} style={{background:"none",border:"none",color:"#8CC8FF",fontSize:12,fontWeight:700,cursor:"pointer",minHeight:32,padding:"0 4px"}}>{coachBusy?"Thinking...":"Refresh"}</button>
+            :<button onClick={()=>{setPaywallFeature("Personal AI Coach");setShowPaywall(true)}} style={{background:"none",border:"none",color:"#FFB84D",fontSize:12,fontWeight:700,cursor:"pointer",minHeight:32,padding:"0 4px"}}>{"Make it personal ✨"}</button>}
+        </div>
+        <h3 style={{fontSize:17,lineHeight:"22px",fontWeight:700,color:"#F5F2EE",marginBottom:4}}>{coach.headline}</h3>
+        <p style={{fontSize:13,lineHeight:"19px",color:"#D9D4DC"}}>{coach.message}</p>
+        {coach.micro&&<p style={{fontSize:12,lineHeight:"17px",color:"#FFB84D",marginTop:8}}>{"\u{1F4A1} "}{coach.micro}</p>}
+        {coachErr&&<p style={{fontSize:11,color:"#B4AEB8",marginTop:6}}>{coachErr}</p>}
+        {isPro&&<button onClick={()=>{setTab("pro");setProView("chat")}} style={{marginTop:10,background:"#211E27",border:"1px solid rgba(255,255,255,0.08)",borderRadius:12,padding:"0 12px",minHeight:40,color:"#F5F2EE",fontSize:12,fontWeight:600,cursor:"pointer"}}>{"Ask your coach →"}</button>}
+      </div>
+
+      {/* Weekly challenge (v1.5.0) */}
+      {cp&&<div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
+        <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:6}}>
+          <span style={{fontSize:11,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8"}}>{"WEEKLY CHALLENGE"}</span>
+          <span style={{fontSize:11,fontWeight:600,color:"#B4AEB8"}}>{!cp.started?"Starts Monday":cp.c.claimed?"Completed":cp.daysLeft+" day"+(cp.daysLeft!==1?"s":"")+" left"}</span>
+        </div>
+        <p style={{fontSize:14,lineHeight:"20px",fontWeight:600,color:"#F5F2EE",marginBottom:10}}>{cp.c.text}</p>
+        {[["Workouts",cp.wks,cp.tw,"#FF6B35"],...(cp.tsd>0?[[`Days with ${cp.goal.toLocaleString()}+ steps`,cp.sd,cp.tsd,"#8CC8FF"]]:[])].map(([l,v,t,c],i)=><div key={i} style={{marginBottom:8}}>
+          <div style={{display:"flex",justifyContent:"space-between",fontSize:12,color:"#B4AEB8",marginBottom:4}}><span>{l}</span><span style={{color:"#F5F2EE",fontWeight:700}}>{Math.min(v,t)}/{t}</span></div>
+          <div style={{height:8,borderRadius:4,background:"rgba(255,255,255,0.08)",overflow:"hidden"}}><div style={{height:"100%",width:Math.min(100,Math.round(v/Math.max(1,t)*100))+"%",background:c,borderRadius:4}}/></div>
+        </div>)}
+        {cp.done&&!cp.c.claimed&&<button onClick={claimChallenge} style={{width:"100%",marginTop:4,height:44,borderRadius:14,background:"#FFB84D",border:"none",color:"#1B0D06",fontSize:14,fontWeight:800,cursor:"pointer"}}>{"Challenge complete! Claim +50 XP \u{1F3C6}"}</button>}
+        {cp.done&&cp.c.claimed&&<p style={{fontSize:12,color:"#7BD88F",fontWeight:600}}>{"You did it! Proud of you \u{1F3C6}"}</p>}
       </div>}
 
       {/* Vitals */}
@@ -2122,9 +2266,11 @@ export default function App(){
         {/* Step source */}
         {nativeHC&&hc.granted&&<div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
           <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE",display:"flex",alignItems:"center"}}>{dot("#7BD88F",false)}Phone step counting is on</p>
-          <p style={{fontSize:13,lineHeight:"19px",color:"#B4AEB8",marginTop:6}}>Your phone counts every step all day, even when FitStreak is closed or the screen is locked. Phone total today: {(hc.steps||0).toLocaleString()} steps.</p>
+          <p style={{fontSize:13,lineHeight:"19px",color:"#B4AEB8",marginTop:6}}>Your phone counts every step all day, even when FitStreak is closed or the screen is locked. Phone total today: {(hc.steps||0).toLocaleString()} steps{(u.stepsManual||0)>0?` + ${(u.stepsManual||0).toLocaleString()} added by you`:""}.</p>
+          {hc.sources>1&&<p style={{fontSize:12,lineHeight:"18px",color:"#8F8894",marginTop:6}}>{hc.sources} apps on your phone record steps. FitStreak uses the one with the most steps, so nothing is counted twice.</p>}
+          <p role="status" aria-live="polite" style={{fontSize:12,color:"#8F8894",marginTop:6}}>{hcBusy?"Checking your phone...":hc.updatedAt?`Updated ${new Date(hc.updatedAt).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})} · refreshes every minute`:"Refreshes every minute"}</p>
           <div style={{display:"flex",gap:8,marginTop:12}}>
-            <button onClick={()=>nativeSend({type:"hcReadSteps"})} style={{...ghost,minHeight:44}}>Refresh now</button>
+            <button onClick={refreshHC} disabled={hcBusy} style={{...ghost,minHeight:44,opacity:hcBusy?0.6:1}}>{hcBusy?"Refreshing...":"Refresh now"}</button>
             <button onClick={()=>nativeSend({type:"hcOpenSettings"})} style={{...ghost,minHeight:44}}>Permissions</button>
           </div>
         </div>}
@@ -2278,7 +2424,7 @@ export default function App(){
           <button onClick={()=>{if(requirePro("AI Coach"))setProView("chat")}} style={{background:"#16141B",border:"1px solid #667eea30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
             <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4AC}"}</div>
             <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>AI Coach</p>
-            <p style={{fontSize:11,color:"#B4AEB8"}}>Ask anything about fitness</p>
+            <p style={{fontSize:11,color:"#B4AEB8"}}>Knows your week, remembers you</p>
           </button>
           <button onClick={()=>{if(requirePro("Daily Report"))setProView("daily")}} style={{background:"#16141B",border:"1px solid #FF6B3530",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
             <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4CA}"}</div>
@@ -2287,8 +2433,8 @@ export default function App(){
           </button>
           <button onClick={()=>{if(requirePro("Weekly Report"))setProView("weekly")}} style={{background:"#16141B",border:"1px solid #38ef7d30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
             <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4C8}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Weekly Report</p>
-            <p style={{fontSize:11,color:"#B4AEB8"}}>Track weekly progress</p>
+            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Weekly Review</p>
+            <p style={{fontSize:11,color:"#B4AEB8"}}>Wins + your next challenge</p>
           </button>
           <button onClick={()=>{if(requirePro("Body Tracking"))setProView("body")}} style={{background:"#16141B",border:"1px solid #f093fb30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
             <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4AA}"}</div>
@@ -2311,19 +2457,33 @@ export default function App(){
       {/* AI Coach Chat */}
       {proView==="chat" && <div>
         <button onClick={()=>setProView("home")} style={{...BB,marginBottom:14}}>{"\u2190"} Back</button>
+        <div style={{background:"#16141B",borderRadius:14,padding:"8px 14px",marginBottom:10,border:"1px solid rgba(140,200,255,0.18)"}}>
+          <button onClick={()=>setMemOpen(o=>!o)} aria-expanded={memOpen} style={{width:"100%",display:"flex",justifyContent:"space-between",alignItems:"center",background:"none",border:"none",color:"#F5F2EE",fontSize:13,fontWeight:600,cursor:"pointer",minHeight:40,padding:0}}>
+            <span>{"\u{1F9E0} What your coach remembers ("+(u.coachMemory||[]).length+")"}</span><span style={{color:"#8CC8FF",fontSize:12}}>{memOpen?"Hide":"Show"}</span>
+          </button>
+          {memOpen&&<div style={{marginTop:4,marginBottom:4}}>
+            {(u.coachMemory||[]).length===0&&<p style={{fontSize:12,color:"#B4AEB8",lineHeight:1.5}}>{"Nothing yet. Tell your coach about your routine, food or limits (for example \"I work night shifts\" or \"my knee hurts on jumps\") and it will plan around them."}</p>}
+            {(u.coachMemory||[]).map((mm,i)=><div key={i} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,padding:"4px 0",borderTop:i?"1px solid rgba(255,255,255,0.06)":"none"}}>
+              <span style={{fontSize:12,color:"#D9D4DC",lineHeight:1.4}}>{mm}</span>
+              <button onClick={()=>forgetMemory(i)} aria-label={"Forget: "+mm} style={{background:"none",border:"none",color:"#B4AEB8",fontSize:15,cursor:"pointer",minWidth:40,minHeight:40}}>{"\u2715"}</button>
+            </div>)}
+            <p style={{fontSize:10,color:"#8F8894",marginTop:6}}>{"Saved on your phone and in your backup. Tap \u2715 to forget."}</p>
+          </div>}
+        </div>
         <div style={{background:"#16141B",borderRadius:14,padding:14,minHeight:400,maxHeight:480,overflowY:"auto",marginBottom:14,border:"1px solid rgba(255,255,255,0.06)"}}>
           {chatMessages.length===0 && <div style={{textAlign:"center",padding:"40px 20px"}}>
             <div style={{fontSize:48,marginBottom:12}}>{"\u{1F4AC}"}</div>
             <p style={{fontSize:15,color:"#F5F2EE",fontWeight:600,marginBottom:8}}>Hi {u.name||"there"}! I'm your AI Coach.</p>
-            <p style={{fontSize:13,color:"#B4AEB8",lineHeight:1.5}}>Ask me anything about workouts, diet, recovery, or fitness goals.</p>
+            <p style={{fontSize:13,color:"#B4AEB8",lineHeight:1.5}}>I can see your week: workouts, steps and sleep. Ask me anything, and tell me about your routine so I can plan around it.</p>
             <div style={{marginTop:16,display:"flex",flexDirection:"column",gap:6}}>
-              {["How do I build muscle fast?","Best diet for fat loss?","Why am I not losing weight?","Suggest a workout for today"].map((q,i)=>
+              {["Plan my workout for today","What should I eat after a workout? Indian food please","I only have 10 minutes today","How can I sleep better?"].map((q,i)=>
                 <button key={i} onClick={()=>sendChatMessage(q)} style={{background:"#211E27",border:"1px solid rgba(255,255,255,0.08)",borderRadius:10,padding:"8px 12px",color:"#B4AEB8",fontSize:12,cursor:"pointer",textAlign:"left"}}>{"\u{1F4A1}"} {q}</button>
               )}
             </div>
           </div>}
-          {chatMessages.map((m,i)=><div key={i} style={{marginBottom:12,display:"flex",justifyContent:m.role==="user"?"flex-end":"flex-start"}}>
+          {chatMessages.map((m,i)=><div key={i} style={{marginBottom:12,display:"flex",flexDirection:"column",alignItems:m.role==="user"?"flex-end":"flex-start"}}>
             <div style={{maxWidth:"85%",background:m.role==="user"?"#FF6B35":"#211E27",color:m.role==="user"?"#1B0D06":"#F5F2EE",borderRadius:14,padding:"10px 14px",fontSize:13,lineHeight:1.5,whiteSpace:"pre-wrap"}}>{m.content}</div>
+            {Array.isArray(m.noted)&&m.noted.length>0&&<p style={{fontSize:11,color:"#8CC8FF",marginTop:4,maxWidth:"85%"}}>{"\u{1F9E0} Remembered: "}{m.noted.join(" \u00B7 ")}</p>}
           </div>)}
           {chatLoading && <div style={{display:"flex",justifyContent:"flex-start"}}>
             <div style={{background:"#211E27",borderRadius:14,padding:"10px 14px",fontSize:13,color:"#B4AEB8"}}>{"\u{1F914}"} Thinking...</div>
@@ -2364,33 +2524,40 @@ export default function App(){
         </div>}
       </div>}
 
-      {/* Weekly Report */}
-      {proView==="weekly" && <div>
-        <button onClick={()=>setProView("home")} style={{...BB,marginBottom:14}}>{"\u2190"} Back</button>
-        <h2 style={{fontSize:18,fontWeight:800,color:"#F5F2EE",marginBottom:6}}>{"\u{1F4C8}"} Weekly Progress Report</h2>
-        <p style={{fontSize:12,color:"#B4AEB8",marginBottom:14}}>Comprehensive AI analysis of your week's progress and trends</p>
-        {!weeklyReport && <button onClick={()=>generateReport("weekly")} disabled={reportLoading} style={{...BP,width:"100%",padding:"14px"}}>{reportLoading?"Analyzing your week...":"Generate Weekly Report \u{1F4CA}"}</button>}
-        {weeklyReport && weeklyReport.error && <div style={{background:"#E9456015",border:"1px solid #E9456030",borderRadius:12,padding:14}}><p style={{color:"#E94560",fontSize:13}}>{weeklyReport.error}</p><button onClick={()=>generateReport("weekly")} style={{...BP,marginTop:10,width:"100%"}}>Try Again</button></div>}
-        {weeklyReport && !weeklyReport.error && <div>
-          <div style={{background:"radial-gradient(circle at 85% 0%, rgba(140,200,255,0.22), rgba(140,200,255,0) 62%), #16141B",borderRadius:16,padding:18,marginBottom:14,border:"1px solid rgba(255,255,255,0.08)"}}>
-            <p style={{fontSize:11,color:"#7BD88F",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:8}}>Week Overview</p>
-            <p style={{fontSize:14,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.summary}</p>
+      {/* Weekly Review + personal challenge (v1.5.0) */}
+      {proView==="weekly" && (()=>{const wr=u.weeklyReview&&u.weeklyReview.week===weekStartKey(new Date())?u.weeklyReview:null;const cpw=challengeProgress();const accepted=wr&&wr.challenge&&cpw&&cpw.c.text===wr.challenge.text;return <div>
+        <button onClick={()=>setProView("home")} style={{...BB,marginBottom:14}}>{"←"} Back</button>
+        <h2 style={{fontSize:18,fontWeight:800,color:"#F5F2EE",marginBottom:6}}>{"\u{1F4C8}"} Weekly Review</h2>
+        <p style={{fontSize:12,color:"#B4AEB8",marginBottom:14,lineHeight:1.5}}>Your wins, one pattern worth knowing, and a personal challenge made for your next week.</p>
+        {!wr && <button onClick={fetchWeekly} disabled={weeklyBusy} style={{...BP,width:"100%",padding:"14px"}}>{weeklyBusy?"Reviewing your week...":"Get my weekly review \u{1F4CA}"}</button>}
+        {weeklyErr && <div style={{background:"#E9456015",border:"1px solid #E9456030",borderRadius:12,padding:14,marginTop:10}}><p style={{color:"#F5A3B0",fontSize:13}}>{weeklyErr}</p><button onClick={fetchWeekly} disabled={weeklyBusy} style={{...BP,marginTop:10,width:"100%"}}>Try Again</button></div>}
+        {wr && <div>
+          <div style={{background:"radial-gradient(circle at 85% 0%, rgba(123,216,143,0.22), rgba(123,216,143,0) 62%), #16141B",borderRadius:16,padding:18,marginBottom:12,border:"1px solid rgba(255,255,255,0.08)"}}>
+            <p style={{fontSize:11,color:"#7BD88F",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>This week</p>
+            <p style={{fontSize:18,fontWeight:800,color:"#F5F2EE",lineHeight:1.35}}>{wr.title}</p>
           </div>
-          <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #38ef7d20"}}>
-            <p style={{fontSize:13,fontWeight:700,color:"#7BD88F",marginBottom:8}}>{"\u{1F3C6}"} Key Achievements</p>
-            <p style={{fontSize:13,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.wins}</p>
-          </div>
-          <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #667eea20"}}>
-            <p style={{fontSize:13,fontWeight:700,color:"#8CC8FF",marginBottom:8}}>{"\u{1F4CA}"} Trends & Patterns</p>
-            <p style={{fontSize:13,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.trends}</p>
-          </div>
-          <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid #FF6B3520"}}>
-            <p style={{fontSize:13,fontWeight:700,color:"#FF6B35",marginBottom:8}}>{"\u{1F3AF}"} Next Week's Focus</p>
-            <p style={{fontSize:13,color:"#F5F2EE",lineHeight:1.6,whiteSpace:"pre-wrap"}}>{weeklyReport.nextWeek}</p>
-          </div>
-          <button onClick={()=>setWeeklyReport(null)} style={{...BS,width:"100%",marginTop:10}}>Generate New Report</button>
+          {Array.isArray(wr.wins)&&wr.wins.length>0&&<div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid rgba(123,216,143,0.2)"}}>
+            <p style={{fontSize:13,fontWeight:700,color:"#7BD88F",marginBottom:8}}>{"✅"} Your wins</p>
+            {wr.wins.map((w,i)=><p key={i} style={{fontSize:13,color:"#F5F2EE",lineHeight:1.55,marginBottom:6}}>{"• "}{w}</p>)}
+          </div>}
+          {wr.pattern&&<div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid rgba(140,200,255,0.2)"}}>
+            <p style={{fontSize:13,fontWeight:700,color:"#8CC8FF",marginBottom:8}}>{"\u{1F50D}"} A pattern worth knowing</p>
+            <p style={{fontSize:13,color:"#F5F2EE",lineHeight:1.55}}>{wr.pattern}</p>
+          </div>}
+          {Array.isArray(wr.nextWeek)&&wr.nextWeek.length>0&&<div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:10,border:"1px solid rgba(255,184,77,0.2)"}}>
+            <p style={{fontSize:13,fontWeight:700,color:"#FFB84D",marginBottom:8}}>{"\u{1F3AF}"} Plan for next week</p>
+            {wr.nextWeek.map((w,i)=><p key={i} style={{fontSize:13,color:"#F5F2EE",lineHeight:1.55,marginBottom:6}}>{(i+1)+". "}{w}</p>)}
+          </div>}
+          {wr.challenge&&<div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.24), rgba(255,107,53,0) 62%), #16141B",borderRadius:16,padding:16,marginBottom:10,border:"1px solid rgba(255,107,53,0.3)"}}>
+            <p style={{fontSize:11,color:"#FF6B35",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>{"\u{1F3C6}"} Your personal challenge</p>
+            <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE",lineHeight:1.4,marginBottom:12}}>{wr.challenge.text}</p>
+            {accepted
+              ?<p style={{fontSize:13,color:"#7BD88F",fontWeight:600}}>{"Accepted ✓ Track it on your Home screen."}</p>
+              :<button onClick={acceptChallenge} style={{...BP,width:"100%",padding:"12px"}}>{"Accept challenge (+50 XP when done)"}</button>}
+          </div>}
+          <button onClick={fetchWeekly} disabled={weeklyBusy} style={{...BS,width:"100%",marginTop:6}}>{weeklyBusy?"Reviewing your week...":"Refresh review"}</button>
         </div>}
-      </div>}
+      </div>})()}
 
       {/* Body Stats */}
       {proView==="body" && <div>
@@ -2537,7 +2704,32 @@ export default function App(){
     </div>}
     <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:14,border:"1px solid rgba(255,255,255,0.06)"}}>
       <p style={{fontSize:13,fontWeight:700,color:"#F5F2EE",marginBottom:6}}>{"\u{1F514}"} Notifications</p>
-      <p style={{fontSize:11,color:"#B4AEB8",marginBottom:10,lineHeight:1.5}}>Daily 7 PM workout reminders. Tap test below to confirm they work on your phone.</p>
+      <p style={{fontSize:11,color:"#B4AEB8",marginBottom:10,lineHeight:1.5}}>Smart reminders that learn when you like to work out. Always encouraging, at most 2 a day, never late at night.</p>
+      {(()=>{const cpr=u.coachPrefs||{};const learned=formatTime(reminderMinutes({workoutTimes:workoutTimesOf(u)}));let nx=null;try{nx=buildPlan(notifState(),new Date())[0]||null}catch{}
+        const when=nx?(()=>{const d=new Date(nx.fireDate);const t0=new Date();t0.setHours(0,0,0,0);const dd=Math.round((new Date(d).setHours(0,0,0,0)-t0.getTime())/864e5);return(dd===0?"Today":dd===1?"Tomorrow":d.toLocaleDateString("en-IN",{weekday:"long"}))+", "+formatTime(d.getHours()*60+d.getMinutes())})():"";
+        const chip=on=>({background:on?"#FF6B35":"#211E27",color:on?"#1B0D06":"#F5F2EE",border:"1px solid "+(on?"#FF6B35":"rgba(255,255,255,0.1)"),borderRadius:10,padding:"0 12px",minHeight:36,fontSize:12,fontWeight:700,cursor:"pointer"});
+        return <div style={{marginBottom:10}}>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginBottom:8}}>
+            <label htmlFor="fs-rtime" style={{fontSize:12,color:"#F5F2EE"}}>Reminder time</label>
+            <select id="fs-rtime" value={cpr.time||"auto"} onChange={e=>setCoachPref("time",e.target.value)} style={{background:"#211E27",color:"#F5F2EE",border:"1px solid rgba(255,255,255,0.1)",borderRadius:10,padding:"0 10px",minHeight:36,fontSize:12}}>
+              <option value="auto">{"Auto (now "+learned+")"}</option>
+              {REM_TIMES.map(t=><option key={t} value={t}>{formatTime(parseInt(t.slice(0,2),10)*60+parseInt(t.slice(3),10))}</option>)}
+            </select>
+          </div>
+          <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginBottom:8}}>
+            <span style={{fontSize:12,color:"#F5F2EE"}}>Coach language</span>
+            <div style={{display:"flex",gap:6}}>{[["en","English"],["hi","Hinglish"]].map(([k,l])=><button key={k} onClick={()=>setCoachPref("lang",k)} aria-pressed={(cpr.lang||"en")===k} style={chip((cpr.lang||"en")===k)}>{l}</button>)}</div>
+          </div>
+          {isPro&&<div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginBottom:8}}>
+            <span style={{fontSize:12,color:"#F5F2EE"}}>Morning coach note (8 AM)</span>
+            <button onClick={()=>setCoachPref("morning",cpr.morning===false)} aria-pressed={cpr.morning!==false} style={chip(cpr.morning!==false)}>{cpr.morning!==false?"On":"Off"}</button>
+          </div>}
+          {nx&&<div style={{background:"#211E27",borderRadius:10,padding:10}}>
+            <p style={{fontSize:10,letterSpacing:1,color:"#B4AEB8",marginBottom:3}}>{"NEXT REMINDER · "}{when.toUpperCase()}</p>
+            <p style={{fontSize:12,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>{nx.title}</p>
+            <p style={{fontSize:11,color:"#B4AEB8",lineHeight:1.45}}>{nx.body}</p>
+          </div>}
+        </div>})()}
       <button onClick={testNotification} style={{width:"100%",background:"#211E27",border:"1px solid #FF6B3540",borderRadius:10,padding:10,color:"#FF6B35",fontSize:12,fontWeight:700,cursor:"pointer",marginBottom:10}}>{"\u{1F514}"} Send Test Notification (5 sec)</button>
       <p style={{fontSize:10,color:"#B4AEB8",lineHeight:1.6,marginBottom:6}}><b style={{color:"#E94560"}}>If test fails on Realme/OPPO/OnePlus/Xiaomi/Vivo:</b></p>
       <p style={{fontSize:10,color:"#B4AEB8",lineHeight:1.6}}>Settings {"\u2192"} Apps {"\u2192"} FitStreak {"\u2192"} enable <b style={{color:"#F5F2EE"}}>Auto-launch / Auto-start</b>, set <b style={{color:"#F5F2EE"}}>Battery</b> to <b style={{color:"#F5F2EE"}}>"No restrictions"</b> or <b style={{color:"#F5F2EE"}}>"Unrestricted"</b>, and ensure <b style={{color:"#F5F2EE"}}>Notifications</b> are <b style={{color:"#F5F2EE"}}>Allowed</b>.</p>
@@ -2547,7 +2739,7 @@ export default function App(){
 
   // ── POPUP ──
   const Popup=()=>{if(!pop)return null;return <div onClick={()=>setPop(null)} style={{position:"fixed",inset:0,background:"#000000cc",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100,padding:24}}><div onClick={e=>e.stopPropagation()} style={{background:"#16141B",borderRadius:20,padding:28,textAlign:"center",maxWidth:340,width:"100%",border:"1px solid rgba(255,255,255,0.08)"}}>
-    {pop.type==="complete"&&<><div style={{fontSize:56}}>{"\u{1F389}"}</div><h2 style={{fontSize:22,fontWeight:900,color:"#F5F2EE",margin:"10px 0 6px"}}>Workout Complete!</h2><p style={{fontSize:13,color:"#B4AEB8",marginBottom:16}}>{pop.w.name} — +{pop.w.xp} XP</p><button onClick={()=>setPop(null)} style={{...BP,width:"100%"}}>Continue</button></>}
+    {pop.type==="complete"&&<><div style={{fontSize:56}}>{"\u{1F389}"}</div><h2 style={{fontSize:22,fontWeight:900,color:"#F5F2EE",margin:"10px 0 6px"}}>Workout Complete!</h2><p style={{fontSize:13,color:"#B4AEB8",marginBottom:14}}>{pop.w.name} — +{pop.w.xp} XP</p>{!pop.rated?<div style={{marginBottom:14}}><p style={{fontSize:12,color:"#B4AEB8",marginBottom:8}}>How did it feel?</p><div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8}}>{[["easy","\u{1F60C}","Easy"],["ok","\u{1F4AA}","Just right"],["hard","\u{1F975}","Tough"]].map(([k,e,l])=><button key={k} onClick={()=>rateEffort(k)} style={{background:"#211E27",border:"1px solid rgba(255,255,255,0.08)",borderRadius:12,padding:"8px 4px",minHeight:56,color:"#F5F2EE",cursor:"pointer"}}><div style={{fontSize:20}}>{e}</div><div style={{fontSize:11,fontWeight:600,marginTop:2}}>{l}</div></button>)}</div></div>:<p style={{fontSize:12,color:"#7BD88F",marginBottom:14,lineHeight:1.5}}>{pop.rated==="easy"?"Noted! If it keeps feeling easy, your missions will step up.":pop.rated==="hard"?"Well done for finishing! Your next mission will be lighter.":"Perfect. We'll keep this level going."}</p>}<button onClick={()=>setPop(null)} style={{...BP,width:"100%"}}>Continue</button></>}
     {pop.type==="share"&&<><div style={{fontSize:56}}>{"\u{1F4E4}"}</div><h2 style={{fontSize:18,fontWeight:800,color:"#F5F2EE",margin:"10px 0"}}>Share Fitness Age!</h2><div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",borderRadius:16,padding:18,marginBottom:14}}><p style={{color:"#B4AEB8",fontSize:11}}>My Fitness Age</p><p style={{fontSize:44,fontWeight:900,color:"#7BD88F"}}>{pop.fa}</p><p style={{fontSize:12,color:"#B4AEB8"}}>Beat me? {"\u{1F9EC}"}</p></div><p style={{fontSize:11,color:"#B4AEB8",marginBottom:14}}>Screenshot & share!</p><button onClick={()=>setPop(null)} style={{...BP,width:"100%"}}>Done</button></>}
     {pop.type==="copied"&&<><div style={{fontSize:44}}>{"\u2705"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Copied!</h2><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>Close</button></>}
     {pop.type==="added"&&<><div style={{fontSize:44}}>{"\u2705"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Added to Routine!</h2><p style={{fontSize:12,color:"#B4AEB8",marginBottom:8}}>{pop.r?.title} saved · +5 XP</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>Close</button></>}
