@@ -18,7 +18,9 @@
 //
 // Files in /api whose names start with "_" are not deployed as endpoints by Vercel.
 
-const DEFAULT_ORDER = ['zai', 'gateway', 'gemini', 'openai'];
+// Gateway is left out by default: Vercel only serves its free credit once a payment card is on the account
+// (403 customer_verification_required). Add it back with AI_ORDER=zai,gateway,gemini,openai after adding a card.
+const DEFAULT_ORDER = ['zai', 'gemini', 'openai'];
 
 const PROVIDERS = {
   gateway: {
@@ -134,7 +136,7 @@ export async function aiChat(req, opts) {
         clearTimeout(timer);
         if (!r.ok) {
           // 429 = limit reached, 401/403 = key or free-tier model not allowed, 5xx = provider trouble
-          if (r.status === 429) coolDown(name, p.cooldown429 || 60_000);
+          if (r.status === 429) { if (vi === variants.length - 1) coolDown(name, p.cooldown429 || 60_000); }
           else if (r.status === 401 || r.status === 403) coolDown(name, 10 * 60_000);
           else if (r.status >= 500) coolDown(name, 30_000);
           tried.push(`${name}:${r.status}`);
@@ -145,7 +147,9 @@ export async function aiChat(req, opts) {
             const msg = String(e.message || e.msg || '').replace(/\s+/g, ' ').slice(0, 160);
             console.warn(`[ai] ${name} ${r.status} model=${model} code=${e.code || e.type || '-'} msg=${msg || '-'}`);
           } catch (_) { console.warn(`[ai] ${name} ${r.status} model=${model} (no error body)`); }
-          if (r.status === 400 && vi < variants.length - 1) outcome = 'next-variant';
+          // 400 = this model rejects an option; 429 from Z.ai is often one free model being overloaded (code 1305),
+          // so try the next free model before giving up on the provider.
+          if ((r.status === 400 || r.status === 429) && vi < variants.length - 1) outcome = 'next-variant';
         } else {
           const d = await r.json();
           const text = contentToText(d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content).trim();
@@ -153,7 +157,7 @@ export async function aiChat(req, opts) {
           else {
             let data = null;
             if (json) data = extractJson(text);
-            if (json && (!data || typeof data !== 'object')) tried.push(name + ':bad-json');
+            if (json && (!data || typeof data !== 'object')) { tried.push(name + ':bad-json'); if (vi < variants.length - 1) outcome = 'next-variant'; }
             else {
               goodVariant.set(name + (vision ? ':v' : ''), (start + vi) % variants.length);
               console.log(`[ai] ok provider=${name} model=${model} tried=${tried.join('|') || '-'}`);
