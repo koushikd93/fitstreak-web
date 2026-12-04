@@ -3,11 +3,12 @@
 // One place that talks to AI providers. Every AI endpoint calls aiChat(). If a provider is not set up,
 // is rate-limited, fails or returns broken JSON, the router quietly tries the next one.
 //
-// Order (change with env AI_ORDER, e.g. "zai,gateway,openai"):
-//   1. gateway — Vercel AI Gateway. Every Vercel team gets $5 of free credits per month. Works with no key
-//                on Vercel (OIDC) or with AI_GATEWAY_API_KEY. We ask the Gateway to use only providers
-//                that do not train on prompts (disallowPromptTraining).
-//   2. zai     — Z.ai free GLM Flash models (ZAI_API_KEY). Free, does not train on API data, 1 request at a time.
+// Order (change with env AI_ORDER, e.g. "zai,gateway,openai"). Free first:
+//   1. zai     — Z.ai free GLM Flash models (ZAI_API_KEY). Free, does not train on API data, 1 request at a time.
+//                If Z.ai rejects a request (HTTP 400) we retry with the next model/option set in its list.
+//   2. gateway — Vercel AI Gateway ($5 free credits per 30 days, but Vercel only serves them once a payment card
+//                is on the account). Works with no key on Vercel (OIDC) or with AI_GATEWAY_API_KEY. We ask the
+//                Gateway to use only providers that do not train on prompts (disallowPromptTraining).
 //   3. gemini  — Google AI Studio key (GEMINI_API_KEY) on the FREE tier. Google may use free-tier data to
 //                improve its products, so this provider is ONLY used for tasks marked privacy:"anonymous"
 //                (no name, no photos, no chat text, no coach memory — e.g. "1 plate dal chawal").
@@ -16,7 +17,7 @@
 //
 // Files in /api whose names start with "_" are not deployed as endpoints by Vercel.
 
-const DEFAULT_ORDER = ['gateway', 'zai', 'gemini', 'openai'];
+const DEFAULT_ORDER = ['zai', 'gateway', 'gemini', 'openai'];
 
 const PROVIDERS = {
   gateway: {
@@ -33,6 +34,17 @@ const PROVIDERS = {
     token: () => process.env.ZAI_API_KEY || '',
     model: (vision) => (vision ? process.env.ZAI_VISION_MODEL || 'glm-4.6v-flash' : process.env.ZAI_MODEL || 'glm-4.5-flash'),
     extra: () => ({ thinking: { type: 'disabled' } }),
+    // Tried in order when Z.ai answers 400 (bad request). All of these models are free on Z.ai.
+    variants: (vision) => {
+      const off = { thinking: { type: 'disabled' } };
+      const list = vision
+        ? [[process.env.ZAI_VISION_MODEL || 'glm-4.6v-flash', off], ['glm-4.6v-flash', {}]]
+        : [[process.env.ZAI_MODEL || 'glm-4.5-flash', off], ['glm-4.5-flash', {}], ['glm-4.7-flash', off], ['glm-4.7-flash', {}]];
+      const seen = new Set();
+      return list.filter(([m, x]) => { const k = m + JSON.stringify(x); if (seen.has(k)) return false; seen.add(k); return true; })
+        .map(([model, extra]) => ({ model, extra }));
+    },
+    cooldown429: 5_000, // free tier allows 1 request at a time; a 429 is usually just a busy moment
   },
   gemini: {
     url: 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
@@ -53,6 +65,8 @@ const PROVIDERS = {
 const cooldownUntil = new Map();
 function coolDown(name, ms) { cooldownUntil.set(name, Date.now() + ms); }
 function isCooling(name) { return (cooldownUntil.get(name) || 0) > Date.now(); }
+// Which model/option set last worked for a provider (per warm server instance), so we start there next time.
+const goodVariant = new Map();
 
 // Pull a JSON object out of a reply, even if the model wrapped it in ``` fences or added words around it.
 export function extractJson(text) {
@@ -96,40 +110,60 @@ export async function aiChat(req, opts) {
     if (!token) { tried.push(name + ':not-set'); continue; }
     if (isCooling(name)) { tried.push(name + ':cooling'); continue; }
 
-    const model = p.model(vision);
-    const body = { model, messages, max_tokens: maxTokens, temperature, ...p.extra(json) };
-    const ctrl = new AbortController();
-    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
-    try {
-      const r = await fetch(p.url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify(body),
-        signal: ctrl.signal,
-      });
-      clearTimeout(timer);
-      if (!r.ok) {
-        // 429 = limit reached, 401/403 = key or free-tier model not allowed, 5xx = provider trouble
-        if (r.status === 429) coolDown(name, 60_000);
-        else if (r.status === 401 || r.status === 403) coolDown(name, 10 * 60_000);
-        else if (r.status >= 500) coolDown(name, 30_000);
-        tried.push(`${name}:${r.status}`);
-        continue;
+    // Variants (model + options) to try when the provider says 400. Others providers have one variant.
+    let variants = p.variants ? p.variants(vision) : [{ model: p.model(vision), extra: p.extra(json) }];
+    const start = Math.min(goodVariant.get(name + (vision ? ':v' : '')) || 0, variants.length - 1);
+    variants = variants.slice(start).concat(variants.slice(0, start));
+
+    for (let vi = 0; vi < variants.length; vi++) {
+      const { model, extra } = variants[vi];
+      const body = { model, messages, max_tokens: model.includes('4.7') ? maxTokens * 3 : maxTokens, temperature, ...extra };
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+      let outcome = 'next-provider';
+      try {
+        const r = await fetch(p.url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+          body: JSON.stringify(body),
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        if (!r.ok) {
+          // 429 = limit reached, 401/403 = key or free-tier model not allowed, 5xx = provider trouble
+          if (r.status === 429) coolDown(name, p.cooldown429 || 60_000);
+          else if (r.status === 401 || r.status === 403) coolDown(name, 10 * 60_000);
+          else if (r.status >= 500) coolDown(name, 30_000);
+          tried.push(`${name}:${r.status}`);
+          // Log only the provider's own error code/message (never the user's data) so failures can be diagnosed.
+          try {
+            const eb = await r.json();
+            const e = (eb && (eb.error || eb)) || {};
+            const msg = String(e.message || e.msg || '').replace(/\s+/g, ' ').slice(0, 160);
+            console.warn(`[ai] ${name} ${r.status} model=${model} code=${e.code || e.type || '-'} msg=${msg || '-'}`);
+          } catch (_) { console.warn(`[ai] ${name} ${r.status} model=${model} (no error body)`); }
+          if (r.status === 400 && vi < variants.length - 1) outcome = 'next-variant';
+        } else {
+          const d = await r.json();
+          const text = contentToText(d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content).trim();
+          if (!text) tried.push(name + ':empty');
+          else {
+            let data = null;
+            if (json) data = extractJson(text);
+            if (json && (!data || typeof data !== 'object')) tried.push(name + ':bad-json');
+            else {
+              goodVariant.set(name + (vision ? ':v' : ''), (start + vi) % variants.length);
+              console.log(`[ai] ok provider=${name} model=${model} tried=${tried.join('|') || '-'}`);
+              return { text, data, provider: name, model };
+            }
+          }
+        }
+      } catch (e) {
+        clearTimeout(timer);
+        coolDown(name, 30_000);
+        tried.push(`${name}:${e && e.name === 'AbortError' ? 'timeout' : 'error'}`);
       }
-      const d = await r.json();
-      const text = contentToText(d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content).trim();
-      if (!text) { tried.push(name + ':empty'); continue; }
-      let data = null;
-      if (json) {
-        data = extractJson(text);
-        if (!data || typeof data !== 'object') { tried.push(name + ':bad-json'); continue; }
-      }
-      console.log(`[ai] ok provider=${name} model=${model} tried=${tried.join('|') || '-'}`);
-      return { text, data, provider: name, model };
-    } catch (e) {
-      clearTimeout(timer);
-      coolDown(name, 30_000);
-      tried.push(`${name}:${e && e.name === 'AbortError' ? 'timeout' : 'error'}`);
+      if (outcome !== 'next-variant') break;
     }
   }
   console.warn(`[ai] all providers failed: ${tried.join('|')}`);
