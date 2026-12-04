@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from "react";
-import { buildPlan, reminderMinutes, formatTime } from "./smartNotify.js";
+import { buildPlan, reminderMinutes, formatTime, checkinTimes, hmToMin } from "./smartNotify.js";
 
 const FOOD_DB = [
   { name: "Idli (2 pieces)", cal: 130, protein: 4, carbs: 26, fat: 1, category: "breakfast", region: "South India" },
@@ -274,10 +274,6 @@ const BADGES_DB = [
   {id:"early_bird",name:"Early Adopter",icon:"\u{1F423}",desc:"First users"},
 ];
 
-const LEADERBOARD = [
-  {name:"Aarav K.",xp:12450,streak:47,avatar:"\u{1F3CB}\uFE0F"},{name:"Priya S.",xp:11200,streak:42,avatar:"\u{1F9D8}"},{name:"Rahul M.",xp:9870,streak:38,avatar:"\u{1F4AA}"},{name:"Sneha R.",xp:8540,streak:33,avatar:"\u{1F3C3}"},{name:"Arjun D.",xp:7200,streak:28,avatar:"\u26A1"},{name:"Diya P.",xp:6800,streak:25,avatar:"\u{1F525}"},{name:"Karan V.",xp:5430,streak:21,avatar:"\u{1F3AF}"},{name:"Ananya G.",xp:4100,streak:17,avatar:"\u2728"},
-];
-
 const MOTIV = {
   cricket:[
     "\u{1F3CF} \"I am not talented, I am obsessed.\" — Virat Kohli",
@@ -458,24 +454,24 @@ MOTIV.athletics.push(
 );
 
 const REELS = [
-  {id:1,title:"5-Min Ab Burner",trainer:"MadFit",views:"24M",likes:"580K",gradient:"linear-gradient(135deg,#FF6B35,#E94560)",exercises:["Crunches x20","Plank 30s","Leg Raises x15","Twists x20"],duration:"5:00",workoutId:8},
-  {id:2,title:"No-Equipment HIIT",trainer:"growwithjo",views:"18M",likes:"320K",gradient:"linear-gradient(135deg,#667eea,#764ba2)",exercises:["Burpees x10","Jump Squats x15","High Knees 30s","Climbers x20"],duration:"15:00",workoutId:1},
-  {id:3,title:"Morning Yoga Flow",trainer:"Yoga With Adriene",views:"31M",likes:"410K",gradient:"linear-gradient(135deg,#11998e,#38ef7d)",exercises:["Sun Salutation x5","Warrior II 30s","Tree Pose 20s","Savasana 60s"],duration:"10:00",workoutId:14},
-  {id:4,title:"Upper Body No Equipment",trainer:"THENX",views:"12M",likes:"290K",gradient:"linear-gradient(135deg,#fc5c7d,#6a82fb)",exercises:["Push-Ups x15","Diamond x10","Dips x12","Shoulder Taps x20"],duration:"8:00",workoutId:16},
-  {id:5,title:"Leg Day at Home",trainer:"Pamela Reif",views:"19M",likes:"340K",gradient:"linear-gradient(135deg,#f093fb,#f5576c)",exercises:["Squats x20","Lunges x16","Bridges x15","Wall Sit 45s"],duration:"10:00",workoutId:12},
-  {id:6,title:"Full Body Fat Burn",trainer:"JERICH0",views:"42M",likes:"890K",gradient:"linear-gradient(135deg,#FA8BFF,#2BD2FF 50%,#2BFF88)",exercises:["Jumping Jacks x30","Squats x20","Push-Ups x15","Burpees x10"],duration:"20:00",workoutId:13},
-  {id:7,title:"Glute Builder Blast",trainer:"Krissy Cela",views:"15M",likes:"245K",gradient:"linear-gradient(135deg,#fa709a,#fee140)",exercises:["Sumo Squats x15","Lunges x12","Bridges x15","Donkey Kicks x15"],duration:"18:00",workoutId:9},
-  {id:8,title:"Tabata Torch",trainer:"FitnessBlender",views:"9M",likes:"180K",gradient:"linear-gradient(135deg,#a8edea,#fed6e3)",exercises:["Burpees 20s","Squat Jumps 20s","Push-Ups 20s","Climbers 20s"],duration:"8:00",workoutId:10},
-  {id:9,title:"Beginner's First Workout",trainer:"FitWithAnu",views:"7M",likes:"125K",gradient:"linear-gradient(135deg,#84fab0,#8fd3f4)",exercises:["Squats x10","Knee Push-Ups x8","Bridges x12","Plank 20s"],duration:"12:00",workoutId:11},
-  {id:10,title:"Six-Pack Challenge",trainer:"Athlean-X",views:"33M",likes:"510K",gradient:"linear-gradient(135deg,#f5576c,#f093fb)",exercises:["Sit-Ups x20","Reverse Crunches x15","Side Plank","V-Ups x12"],duration:"15:00",workoutId:8},
-  {id:11,title:"Lower Body Burn",trainer:"Heather Robertson",views:"21M",likes:"380K",gradient:"linear-gradient(135deg,#43e97b,#38f9d7)",exercises:["Squats x20","Forward Lunges x12","Bulgarian Split","Wall Sit 45s"],duration:"20:00",workoutId:12},
-  {id:12,title:"Total Body HIIT",trainer:"Self Magazine",views:"27M",likes:"460K",gradient:"linear-gradient(135deg,#fa8bff,#2bd2ff)",exercises:["Jumping Jacks x30","Burpees x12","Push-Ups x15","Squat Jumps x15"],duration:"25:00",workoutId:13},
-  {id:13,title:"Power Yoga Flow",trainer:"Boho Beautiful",views:"14M",likes:"230K",gradient:"linear-gradient(135deg,#48c6ef,#6f86d6)",exercises:["Sun Salutation x5","Warrior I","Triangle","Crow Pose"],duration:"20:00",workoutId:14},
-  {id:14,title:"Quick 5-Min Sweat",trainer:"FitWithRosie",views:"11M",likes:"195K",gradient:"linear-gradient(135deg,#fdfcfb,#e2d1c3)",exercises:["Jacks x30","High Knees x30","Squats x15","Push-Ups x10"],duration:"5:00",workoutId:15},
-  {id:15,title:"Arm Sculptor",trainer:"Madeleine Abeid",views:"8M",likes:"140K",gradient:"linear-gradient(135deg,#ff9a9e,#fad0c4)",exercises:["Push-Ups x12","Diamond x8","Pike x10","Tricep Dips x12"],duration:"15:00",workoutId:16},
-  {id:16,title:"Bedtime Stretch",trainer:"Yoga Strala",views:"6M",likes:"95K",gradient:"linear-gradient(135deg,#a18cd1,#fbc2eb)",exercises:["Neck Rolls x5","Spinal Twist","Hamstring","Child's Pose"],duration:"8:00",workoutId:17},
-  {id:17,title:"Plank Power Hour",trainer:"NerdFitness",views:"5M",likes:"82K",gradient:"linear-gradient(135deg,#ffecd2,#fcb69f)",exercises:["Plank 45s","Side Plank","Shoulder Taps x20","Forearm Plank"],duration:"10:00",workoutId:18},
-  {id:18,title:"Morning Energizer",trainer:"FitWithKavya",views:"4M",likes:"68K",gradient:"linear-gradient(135deg,#a1c4fd,#c2e9fb)",exercises:["Arm Circles","Toe Touches","Marching","Jumping Jacks"],duration:"7:00",workoutId:7},
+  {id:1,title:"5-Min Ab Burner",trainer:"FitStreak",gradient:"linear-gradient(135deg,#FF6B35,#E94560)",exercises:["Crunches x20","Plank 30s","Leg Raises x15","Twists x20"],duration:"5:00",workoutId:8},
+  {id:2,title:"No-Equipment HIIT",trainer:"FitStreak",gradient:"linear-gradient(135deg,#667eea,#764ba2)",exercises:["Burpees x10","Jump Squats x15","High Knees 30s","Climbers x20"],duration:"15:00",workoutId:1},
+  {id:3,title:"Morning Yoga Flow",trainer:"FitStreak",gradient:"linear-gradient(135deg,#11998e,#38ef7d)",exercises:["Sun Salutation x5","Warrior II 30s","Tree Pose 20s","Savasana 60s"],duration:"10:00",workoutId:14},
+  {id:4,title:"Upper Body No Equipment",trainer:"FitStreak",gradient:"linear-gradient(135deg,#fc5c7d,#6a82fb)",exercises:["Push-Ups x15","Diamond x10","Dips x12","Shoulder Taps x20"],duration:"8:00",workoutId:16},
+  {id:5,title:"Leg Day at Home",trainer:"FitStreak",gradient:"linear-gradient(135deg,#f093fb,#f5576c)",exercises:["Squats x20","Lunges x16","Bridges x15","Wall Sit 45s"],duration:"10:00",workoutId:12},
+  {id:6,title:"Full Body Fat Burn",trainer:"FitStreak",gradient:"linear-gradient(135deg,#FA8BFF,#2BD2FF 50%,#2BFF88)",exercises:["Jumping Jacks x30","Squats x20","Push-Ups x15","Burpees x10"],duration:"20:00",workoutId:13},
+  {id:7,title:"Glute Builder Blast",trainer:"FitStreak",gradient:"linear-gradient(135deg,#fa709a,#fee140)",exercises:["Sumo Squats x15","Lunges x12","Bridges x15","Donkey Kicks x15"],duration:"18:00",workoutId:9},
+  {id:8,title:"Tabata Torch",trainer:"FitStreak",gradient:"linear-gradient(135deg,#a8edea,#fed6e3)",exercises:["Burpees 20s","Squat Jumps 20s","Push-Ups 20s","Climbers 20s"],duration:"8:00",workoutId:10},
+  {id:9,title:"Beginner's First Workout",trainer:"FitStreak",gradient:"linear-gradient(135deg,#84fab0,#8fd3f4)",exercises:["Squats x10","Knee Push-Ups x8","Bridges x12","Plank 20s"],duration:"12:00",workoutId:11},
+  {id:10,title:"Six-Pack Challenge",trainer:"FitStreak",gradient:"linear-gradient(135deg,#f5576c,#f093fb)",exercises:["Sit-Ups x20","Reverse Crunches x15","Side Plank","V-Ups x12"],duration:"15:00",workoutId:8},
+  {id:11,title:"Lower Body Burn",trainer:"FitStreak",gradient:"linear-gradient(135deg,#43e97b,#38f9d7)",exercises:["Squats x20","Forward Lunges x12","Bulgarian Split","Wall Sit 45s"],duration:"20:00",workoutId:12},
+  {id:12,title:"Total Body HIIT",trainer:"FitStreak",gradient:"linear-gradient(135deg,#fa8bff,#2bd2ff)",exercises:["Jumping Jacks x30","Burpees x12","Push-Ups x15","Squat Jumps x15"],duration:"25:00",workoutId:13},
+  {id:13,title:"Power Yoga Flow",trainer:"FitStreak",gradient:"linear-gradient(135deg,#48c6ef,#6f86d6)",exercises:["Sun Salutation x5","Warrior I","Triangle","Crow Pose"],duration:"20:00",workoutId:14},
+  {id:14,title:"Quick 5-Min Sweat",trainer:"FitStreak",gradient:"linear-gradient(135deg,#fdfcfb,#e2d1c3)",exercises:["Jacks x30","High Knees x30","Squats x15","Push-Ups x10"],duration:"5:00",workoutId:15},
+  {id:15,title:"Arm Sculptor",trainer:"FitStreak",gradient:"linear-gradient(135deg,#ff9a9e,#fad0c4)",exercises:["Push-Ups x12","Diamond x8","Pike x10","Tricep Dips x12"],duration:"15:00",workoutId:16},
+  {id:16,title:"Bedtime Stretch",trainer:"FitStreak",gradient:"linear-gradient(135deg,#a18cd1,#fbc2eb)",exercises:["Neck Rolls x5","Spinal Twist","Hamstring","Child's Pose"],duration:"8:00",workoutId:17},
+  {id:17,title:"Plank Power Hour",trainer:"FitStreak",gradient:"linear-gradient(135deg,#ffecd2,#fcb69f)",exercises:["Plank 45s","Side Plank","Shoulder Taps x20","Forearm Plank"],duration:"10:00",workoutId:18},
+  {id:18,title:"Morning Energizer",trainer:"FitStreak",gradient:"linear-gradient(135deg,#a1c4fd,#c2e9fb)",exercises:["Arm Circles","Toe Touches","Marching","Jumping Jacks"],duration:"7:00",workoutId:7},
 ];
 
 function ExAnim({type,size=200,showLabel=false,color="auto"}){
@@ -651,7 +647,37 @@ const localCoachNote=(u,days,lang,done,mission)=>{
   if(st>0)return T("Keep the fire going \u{1F525}",`${st} days strong${nm}. ${dur} minutes today and it becomes ${st+1}.`,"Aag jalti rahe \u{1F525}",`${st} din strong${nm}. Aaj ${dur} minute aur ho jayega ${st+1}.`);
   return T("A good day to start \u{1F525}","Pick today's mission. One workout lights a new streak.","Shuru karne ka achha din \u{1F525}","Aaj ka mission chuno. Ek workout aur nayi streak shuru.");
 };
-const DU={name:"",goal:"",level:"",duration:15,gender:"",sport:"cricket",xp:0,streak:0,longestStreak:0,freezeTokens:1,lastActiveDate:null,lastOpenedDate:null,workoutsCompleted:0,totalMinutes:0,badges:["early_bird"],fitnessAge:0,realAge:0,joinedChallenges:[],shares:0,completedWorkoutIds:[],foodLog:[],foodLogTotal:0,steps:0,stepsGoal:10000,runKm:0,sleepHours:0,sleepGoal:8,sleepLog:[],activityLog:[],dayStats:[],effortLog:[],coachMemory:[],coachPrefs:{time:"auto",lang:"en",morning:true},onboarded:false};
+// ── Check-ins + food (v1.6.0) ── all local; meal tags, sleep times and usual foods live inside fs-v4
+const MEALS=[["breakfast","Breakfast","\u{1F373}"],["lunch","Lunch","\u{1F35B}"],["snack","Snacks","\u{1F34E}"],["dinner","Dinner","\u{1F37D}️"]];
+const mealOf=d=>{const x=new Date(d||Date.now());const m=x.getHours()*60+x.getMinutes();return m<240?"dinner":m<660?"breakfast":m<960?"lunch":m<1110?"snack":"dinner"};
+const mealOfItem=f=>(f&&f.meal)||mealOf(f&&f.date);
+const kcalTarget=u=>Number(u.kcalGoal)>0?Number(u.kcalGoal):/lose/i.test(u.goal||"")?1800:/muscle/i.test(u.goal||"")?2400:2000;
+const proteinTarget=u=>{const w=Number((()=>{try{return JSON.parse(localStorage.getItem("fs-measurements")||"{}").weight}catch{return 0}})())||0;return w>30?Math.round(w*(/muscle/i.test(u.goal||"")?1.6:1.0)):/muscle/i.test(u.goal||"")?100:60};
+const KCAL_GOALS=Array.from({length:24},(_,i)=>1200+i*100);
+const BED_TIMES=["21:00","21:30","22:00","22:30","23:00","23:30","00:00","00:30","01:00","01:30"];
+const WAKE_TIMES=["04:30","05:00","05:30","06:00","06:30","07:00","07:30","08:00","08:30","09:00","09:30","10:00"];
+const hmLabel=t=>{const m=hmToMin(t);return m===null?t:formatTime(m)};
+const clockOf=d=>formatTime(d.getHours()*60+d.getMinutes());
+const fmtDur=h=>{const t=Math.round(h*60);return Math.floor(t/60)+"h "+String(t%60).padStart(2,"0")+"m"};
+const portionLabel=q=>q===0.5?"½":q===1.5?"1½":String(q);
+// Morning sleep guess: the "Good night" tap if there was one, else the last time FitStreak was closed late in the evening.
+// Always shown to the user to confirm; never logged on its own.
+const sleepGuess=(u,now)=>{
+  const n=now||new Date();const lim=n.getTime()-16*36e5;
+  const ok=iso=>{if(!iso)return null;const d=new Date(iso);const t=d.getTime();if(!(t>lim&&t<n.getTime()-60*6e4))return null;const h=d.getHours();return(h>=19||h<4)?d:null};
+  const tap=u.sleepCheck&&ok(u.sleepCheck.start);if(tap)return{bed:tap,src:"tap"};
+  const hid=ok(u.lastHidden);if(hid)return{bed:hid,src:"phone"};
+  return{bed:null,src:null};
+};
+const sleepStats=(u)=>{
+  const log=(u.sleepLog||[]).filter(s=>s&&Number(s.value)>0).slice(0,7);const goal=Number(u.sleepGoal)||8;
+  const avg=log.length?log.reduce((a,s)=>a+Number(s.value),0)/log.length:0;
+  const debt=log.reduce((a,s)=>a+Math.max(0,goal-Number(s.value)),0);
+  const beds=log.filter(s=>s.bed).map(s=>{const d=new Date(s.bed);let m=d.getHours()*60+d.getMinutes();if(m<720)m+=1440;return m});
+  let spread=null;if(beds.length>=3){const mu=beds.reduce((a,b)=>a+b,0)/beds.length;spread=Math.sqrt(beds.reduce((a,b)=>a+(b-mu)**2,0)/beds.length)}
+  return{avg,debt,spread,nights:log.length,goal};
+};
+const DU={name:"",goal:"",level:"",duration:15,gender:"",sport:"cricket",xp:0,streak:0,longestStreak:0,freezeTokens:1,lastActiveDate:null,lastOpenedDate:null,workoutsCompleted:0,totalMinutes:0,badges:["early_bird"],fitnessAge:0,realAge:0,joinedChallenges:[],shares:0,completedWorkoutIds:[],foodLog:[],foodLogTotal:0,steps:0,stepsGoal:10000,runKm:0,sleepHours:0,sleepGoal:8,sleepLog:[],activityLog:[],dayStats:[],effortLog:[],coachMemory:[],coachPrefs:{time:"auto",lang:"en",morning:true},checkins:{sleep:false,meals:false,wake:"07:00",bed:"23:00",asked:false,dismissed:{},ignored:{sleep:0,meal:0}},mealHist:{},mealTimes:{},sleepCheck:null,lastHidden:null,kcalGoal:0,onboarded:false};
 
 export default function App(){
   const[u,setU]=useState(DU);
@@ -790,6 +816,8 @@ export default function App(){
     if(lod&&lod!==td){
       // v1.5.0: keep the last 14 days of totals so the coach can see the week
       try{const pd={d:dayKey(s.lastOpenedDate),s:s.steps||0,sl:s.sleepHours||0,r:s.runKm||0,k:s.foodLogTotal||0};s.dayStats=[...(s.dayStats||[]).filter(x=>x&&x.d!==pd.d),pd].slice(-14)}catch{}
+      // v1.6.0: was yesterday's check-in answered? 3 ignored in a row → that check-in only every other day
+      try{const c=s.checkins||{};if(c.sleep||c.meals){const ig={...(c.ignored||{})};if(c.sleep)ig.sleep=(s.sleepHours||0)>0?0:(ig.sleep||0)+1;if(c.meals)ig.meal=(s.foodLog||[]).length?0:(ig.meal||0)+1;s.checkins={...c,ignored:ig}}}catch{}
       s.foodLog=[];s.foodLogTotal=0;s.steps=0;s.stepsManual=0;s.runKm=0;s.sleepHours=0;
     }
     
@@ -807,7 +835,22 @@ export default function App(){
 
   const cfa=useCallback(d=>{const{pushups,flexibility,heartRate,weight,height,age}=d;const bmi=weight/((height/100)**2);const ps=Math.min(pushups/25,1)*30;const fls=Math.min(flexibility/40,1)*20;const hs=Math.min(Math.max(1-(heartRate-50)/60,0),1)*30;const bs=Math.min(Math.max(1-Math.abs(bmi-22)/10,0),1)*20;return Math.max(15,Math.min(Math.round(age-(ps+fls+hs+bs-50)*.4),age+20))},[]);
 
-  const addFood=f=>{setU(x=>{const nl=[{...f,date:new Date().toISOString(),id:Date.now()},...(x.foodLog||[])];const nb=[...x.badges];if(nl.length>=10&&!nb.includes("food_tracker"))nb.push("food_tracker");return{...x,foodLog:nl,foodLogTotal:(x.foodLogTotal||0)+f.cal,badges:nb}});axp(5);setPop({type:"food",f})};
+  // v1.6.0: every entry gets a meal tag and a portion; the user's usual foods per meal are remembered (≤10 per meal)
+  const addFood=(f,meal,portion,quiet)=>{
+    const q=Number(portion)||1;const now=new Date();const m=meal||mealOf(now);const sc=v=>Math.round((Number(v)||0)*q*10)/10;
+    const item={...f,name:q===1?f.name:portionLabel(q)+"\u00D7 "+f.name,cal:Math.round((Number(f.cal)||0)*q),protein:sc(f.protein),carbs:sc(f.carbs),fat:sc(f.fat),portion:q,meal:m,date:now.toISOString(),id:Date.now()};
+    const mins=now.getHours()*60+now.getMinutes();
+    setU(x=>{const nl=[item,...(x.foodLog||[])];const nb=[...x.badges];if(nl.length>=10&&!nb.includes("food_tracker"))nb.push("food_tracker");
+      const mh={...(x.mealHist||{})};const base={name:f.name,cal:Math.round(Number(f.cal)||0),protein:Number(f.protein)||0,carbs:Number(f.carbs)||0,fat:Number(f.fat)||0,serving:f.serving||"",region:f.region||""};
+      const list=(mh[m]||[]).filter(e=>e&&e.name!==base.name);const old=(mh[m]||[]).find(e=>e&&e.name===base.name);
+      mh[m]=[{...base,c:((old&&old.c)||0)+1,t:Date.now()},...list].sort((a,b)=>(b.c-a.c)||(b.t-a.t)).slice(0,10);
+      const mt={...(x.mealTimes||{})};if((m==="breakfast"&&mins>=360&&mins<=690)||(m==="lunch"&&mins>=690&&mins<=960))mt[m]=[...(mt[m]||[]),mins].slice(-7);
+      return{...x,foodLog:nl,foodLogTotal:(x.foodLogTotal||0)+item.cal,badges:nb,mealHist:mh,mealTimes:mt}});
+    axp(5);if(!quiet)setPop({type:"food",f:item});
+  };
+  const removeFood=id=>setU(x=>{const nl=(x.foodLog||[]).filter(f=>f.id!==id);return{...x,foodLog:nl,foodLogTotal:nl.reduce((a,f)=>a+(Number(f.cal)||0),0)}});
+  // v1.6.0 sleep check-in: hours + bedtime/wake (when known) + how the user feels
+  const logSleep=(h,bed,wake,feel)=>{const v=Math.round(Number(h)*10)/10;if(!(v>0))return;const e={type:"sleep",value:v,date:new Date().toISOString(),bed:bed?new Date(bed).toISOString():null,wake:wake?new Date(wake).toISOString():null,feel:feel||null};setU(x=>({...x,sleepHours:v,sleepLog:[e,...(x.sleepLog||[])].slice(0,14),activityLog:[e,...(x.activityLog||[])],sleepCheck:null}));axp(10)};
 
   const logAct=(type,val)=>{const v=Number(val);const e={type,value:v,date:new Date().toISOString()};setU(x=>{const nl=[e,...(x.activityLog||[])];if(type==="walk")return{...x,steps:(x.steps||0)+v,stepsManual:(x.stepsManual||0)+v,activityLog:nl};if(type==="run")return{...x,runKm:Math.round(((x.runKm||0)+v)*100)/100,activityLog:nl};if(type==="sleep")return{...x,sleepHours:v,sleepLog:[e,...(x.sleepLog||[]).slice(0,6)],activityLog:nl};return x});axp(type==="sleep"?10:15)};
 
@@ -988,7 +1031,7 @@ export default function App(){
     });
   };
   const shareReel=async(reel)=>{
-    const text=`Check out "${reel.title}" workout on FitStreak! 💪 ${reel.duration} • ${reel.trainer}`;
+    const text=`Check out the "${reel.title}" follow-along on FitStreak! 💪 ${reel.duration}`;
     if(navigator.share){
       try{await navigator.share({title:reel.title,text,url:window.location.href});return}catch{}
     }
@@ -1088,13 +1131,19 @@ export default function App(){
   // Smart messages based on streak, trial status, and sport preference
   // v1.5.0 smart reminders, built by src/smartNotify.js from the user's own habits (always positive, max 2 a day)
   const workoutTimesOf=(x)=>(x.activityLog||[]).filter(a=>a&&a.type==="workout"&&a.date).map(a=>a.date).sort().reverse().slice(0,10);
+  const ckKey=JSON.stringify([!!(u.checkins||{}).sleep,!!(u.checkins||{}).meals,(u.checkins||{}).wake||"",(u.checkins||{}).bed||""]);
   const notifState=()=>{
-    const td=new Date().toDateString();const cp=challengeProgress();const cpr=u.coachPrefs||{};
+    const td=new Date().toDateString();const cp=challengeProgress();const cpr=u.coachPrefs||{};const ck=u.checkins||{};
     return{name:u.name,streak:u.streak||0,longestStreak:u.longestStreak||0,workoutsCompleted:u.workoutsCompleted||0,lastActiveDate:u.lastActiveDate,
       doneToday:!!u.lastActiveDate&&new Date(u.lastActiveDate).toDateString()===td,workoutTimes:workoutTimesOf(u),stepsToday:u.steps||0,stepsGoal:u.stepsGoal||10000,
       sport:u.sport,isPro,trialEndsAt:proStatus.tier==="trial"&&proStatus.start?proStatus.start+7*86400000:null,
       challenge:cp&&cp.started&&!cp.done?{left:cp.left}:null,
-      prefs:{time:cpr.time&&cpr.time!=="auto"?cpr.time:null,lang:cpr.lang==="hi"?"hi":"en",morning:cpr.morning!==false}};
+      prefs:{time:cpr.time&&cpr.time!=="auto"?cpr.time:null,lang:cpr.lang==="hi"?"hi":"en",morning:cpr.morning!==false},
+      // v1.6.0 check-ins + evening summary (numbers are "so far": frozen when the app was last closed)
+      checkins:{sleep:!!ck.sleep,meals:!!ck.meals,wake:ck.wake||"07:00",bed:ck.bed||"23:00"},mealTimes:u.mealTimes||{},ignored:ck.ignored||{},
+      answered:{sleep:(u.sleepHours||0)>0,bed:bedTappedTonight(),breakfast:hasMealToday("breakfast"),lunch:hasMealToday("lunch"),dinner:hasMealToday("dinner")},
+      summary:{steps:u.steps||0,workouts:(u.activityLog||[]).filter(a=>a&&a.type==="workout"&&a.date&&dayKey(a.date)===dayKey(new Date())).length,kcal:Math.round(u.foodLogTotal||0),sleep:u.sleepHours||0,run:u.runKm||0},
+      goal:isPro?weekGoal():null};
   };
   const scheduleSmartNotifications=(extra=[])=>{
     if(!window.ReactNativeWebView||!window.__FITSTREAK_NOTIFICATIONS__)return;
@@ -1135,7 +1184,7 @@ export default function App(){
   // ── APP UPDATE BANNER ──
   // Increment APP_VERSION when you push significant updates. Users will see a banner
   // to refresh the app. They tap "Update" → page reloads → fresh code from Vercel.
-  const APP_VERSION="1.5.0"; // bump this when pushing major updates
+  const APP_VERSION="1.6.0"; // bump this when pushing major updates
   const[showUpdateBanner,setShowUpdateBanner]=useState(false);
   useEffect(()=>{
     try{
@@ -1563,12 +1612,65 @@ export default function App(){
     if(!window.ReactNativeWebView||!u.onboarded||scr!=="app")return;
     const t=setTimeout(()=>{if(notifRef.current)notifRef.current()},2500);
     return()=>clearTimeout(t);
-  },[scr,u.onboarded,u.workoutsCompleted,u.lastActiveDate,u.streak,isPro,proStatus.tier,JSON.stringify(u.coachPrefs||{}),u.weekChallenge&&u.weekChallenge.week,u.weekChallenge&&u.weekChallenge.claimed]);
+  },[scr,u.onboarded,u.workoutsCompleted,u.lastActiveDate,u.streak,isPro,proStatus.tier,JSON.stringify(u.coachPrefs||{}),u.weekChallenge&&u.weekChallenge.week,u.weekChallenge&&u.weekChallenge.claimed,ckKey,(u.foodLog||[]).length,u.sleepHours,u.sleepCheck&&u.sleepCheck.start]);
   useEffect(()=>{
-    const h=()=>{if(document.visibilityState==="hidden"&&notifRef.current)notifRef.current()};
+    // v1.6.0: also remember when the app was closed — the morning sleep guess uses it (stays on the phone + backup)
+    const h=()=>{if(document.visibilityState!=="hidden")return;if(notifRef.current)notifRef.current();if(uLatestRef.current&&uLatestRef.current.onboarded)setU(x=>({...x,lastHidden:new Date().toISOString()}))};
     document.addEventListener("visibilitychange",h);
     return()=>document.removeEventListener("visibilitychange",h);
   },[]);
+
+  // ── CHECK-INS + FOOD (v1.6.0) ── sleep "Good night" / "Good morning", meal questions, Pro weekly goal
+  const[sheet,setSheet]=useState(null); // {type:"wake"|"bed"|"meal", meal}
+  const[sheetPortion,setSheetPortion]=useState(1);
+  const[sheetQuery,setSheetQuery]=useState("");
+  const[sleepAdj,setSleepAdj]=useState({b:0,w:0});
+  const[sleepFeel,setSleepFeel]=useState(null);
+  const[foodMode,setFoodMode]=useState("search");
+  const[foodMeal,setFoodMeal]=useState(()=>mealOf(new Date()));
+  const[foodPortion,setFoodPortion]=useState(1);
+  const[indb,setIndb]=useState(null);
+  const indbLoadRef=useRef(false);
+  const sheetCheckRef=useRef(null);
+  const hasMealToday=m=>(u.foodLog||[]).some(f=>f&&mealOfItem(f)===m);
+  const bedTappedTonight=()=>{const sc=u.sleepCheck;if(!sc||!sc.start)return false;const d=new Date(sc.start);const t0=new Date();t0.setHours(16,0,0,0);if(new Date().getHours()<4)t0.setDate(t0.getDate()-1);return d.getTime()>=t0.getTime()};
+  // Pro weekly goal: workouts vs target (the accepted weekly challenge, else by level), steps vs 7 × daily goal
+  const weekGoal=()=>{
+    const wk0=weekStartKey(new Date());const today=dayKey(new Date());const goal=u.stepsGoal||10000;
+    const wk=(u.activityLog||[]).filter(a=>a&&a.type==="workout"&&a.date&&weekStartKey(a.date)===wk0).length;
+    const cp=challengeProgress();const wkT=cp&&cp.started?cp.tw:(u.level==="advanced"?5:u.level==="intermediate"?4:3);
+    let sw=u.steps||0,sd=(u.steps||0)>=goal?1:0;(u.dayStats||[]).forEach(x=>{if(x&&x.d>=wk0&&x.d<today){sw+=x.s||0;if((x.s||0)>=goal)sd++}});
+    return{wk,wkT,sw,swT:goal*7,sd};
+  };
+  const setCheckin=(k,v)=>setU(x=>({...x,checkins:{...(x.checkins||{}),asked:true,[k]:v}}));
+  const dismissSheet=(key)=>{const today=dayKey(new Date());setU(x=>{const c=x.checkins||{};const dis={};Object.entries(c.dismissed||{}).forEach(([k,v])=>{if(v===today)dis[k]=v});dis[key]=today;return{...x,checkins:{...c,asked:true,dismissed:dis}}});setSheet(null);setSheetQuery("")};
+  const loadIndb=()=>{if(indb||indbLoadRef.current)return;indbLoadRef.current=true;import("./foodDbIndb.js").then(m=>setIndb(m.INDB_FOODS)).catch(()=>{indbLoadRef.current=false})};
+  useEffect(()=>{if(tab==="food"||(sheet&&sheet.type==="meal"))loadIndb()},[tab,sheet]);
+  // Food search: the hand-made list first, then the Indian Nutrient Databank dishes
+  const searchFoods=(q,cat,limit)=>{
+    const t=String(q||"").trim().toLowerCase();const hit=f=>!t||f.name.toLowerCase().includes(t)||(f.region||"").toLowerCase().includes(t);
+    const a=FOOD_DB.filter(f=>(!cat||cat==="all"||f.category===cat)&&hit(f));
+    const b=t||cat?(indb||[]).filter(f=>(!cat||cat==="all"||f.category===cat)&&hit(f)):[];
+    return{main:a.slice(0,limit||30),more:b.slice(0,limit||30),moreCount:b.length};
+  };
+  const goodNight=()=>{setU(x=>({...x,sleepCheck:{start:new Date().toISOString()},checkins:{...(x.checkins||{}),asked:true}}));setSheet(null);setPop({type:"night"})};
+  const openSleepSheet=()=>{setSleepAdj({b:0,w:0});setSleepFeel(null);setSheet({type:"wake",manual:true})};
+  const openMealSheet=m=>{setSheetPortion(1);setSheetQuery("");setSheet({type:"meal",meal:m,manual:true})};
+  // Which check-in sheet (if any) fits right now. Shown at most once per day each; never during a workout.
+  const pickSheet=()=>{
+    if(scr!=="app"||!u.onboarded||sheet||pop||showPaywall||["wo","ft"].includes(tab))return;
+    const now=new Date();const h=now.getHours()*60+now.getMinutes();const ck=u.checkins||{};const today=dayKey(now);const seen=k=>(ck.dismissed||{})[k]===today;
+    if(h>=240&&h<720&&!((u.sleepHours||0)>0)&&!seen("wake")&&(ck.sleep||(!ck.asked&&sleepGuess(u,now).bed))){setSleepAdj({b:0,w:0});setSleepFeel(null);setSheet({type:"wake"});return}
+    const ct=checkinTimes({checkins:ck,mealTimes:u.mealTimes});
+    if(ck.sleep){const bm=ct.bed<240?ct.bed+1440:ct.bed;const hm=h<240?h+1440:h;if(hm>=bm-45&&hm<=bm+120&&!bedTappedTonight()&&!seen("bed")){setSheet({type:"bed"});return}}
+    if(ck.meals){
+      for(const m of ["breakfast","lunch"])if(h>=ct[m]-30&&h<=ct[m]+150&&!hasMealToday(m)&&!seen(m)){openMealSheet(m);setSheet({type:"meal",meal:m});return}
+      if(h>=1200&&h<=1410&&!hasMealToday("dinner")&&!seen("dinner")){openMealSheet("dinner");setSheet({type:"meal",meal:"dinner"});return}
+    }
+  };
+  sheetCheckRef.current=pickSheet;
+  useEffect(()=>{if(scr!=="app"||!u.onboarded)return;const t=setTimeout(()=>sheetCheckRef.current&&sheetCheckRef.current(),1200);return()=>clearTimeout(t)},[scr,u.onboarded]);
+  useEffect(()=>{const h=()=>{if(document.visibilityState==="visible")setTimeout(()=>sheetCheckRef.current&&sheetCheckRef.current(),800)};document.addEventListener("visibilitychange",h);return()=>document.removeEventListener("visibilitychange",h)},[]);
 
   // ── AI COACH CHAT ── (v1.5.0: sends this week's numbers + what the user asked the coach to remember)
   const sendChatMessage=async(message)=>{
@@ -2023,7 +2125,7 @@ export default function App(){
               <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:8}}>
                 <div style={{flex:1,minWidth:0}}>
                   <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>{rt.title}</p>
-                  <p style={{fontSize:11,color:"#B4AEB8"}}>{rt.duration} · @{rt.trainer}</p>
+                  <p style={{fontSize:11,color:"#B4AEB8"}}>{rt.duration} · follow-along</p>
                 </div>
                 <button onClick={()=>removeFromRoutine(rt.id)} style={{background:"#E9456020",border:"1px solid #E9456040",borderRadius:8,padding:"4px 10px",color:"#E94560",fontSize:11,cursor:"pointer"}}>Remove</button>
               </div>
@@ -2090,7 +2192,7 @@ export default function App(){
       {/* Bottom Info */}
       <div style={{position:"relative",zIndex:4}}>
         <h2 style={{fontSize:21,fontWeight:900,color:"#F5F2EE",marginBottom:3}}>{r.title}</h2>
-        <p style={{fontSize:12,color:"#ffffffcc",marginBottom:8}}>@{r.trainer} · {r.views} views</p>
+        <p style={{fontSize:12,color:"#ffffffcc",marginBottom:8}}>{r.duration} · FitStreak follow-along</p>
         <div style={{display:"flex",flexWrap:"wrap",gap:4,marginBottom:12}}>
           {r.exercises.slice(0,3).map((ex,i) => <span key={i} style={{background:"rgba(255,255,255,0.12)",borderRadius:8,padding:"3px 8px",fontSize:10,color:"#F5F2EE"}}>{ex}</span>)}
         </div>
@@ -2104,12 +2206,9 @@ export default function App(){
       <div style={{position:"absolute",right:12,bottom:130,display:"flex",flexDirection:"column",gap:14,alignItems:"center",zIndex:5}}>
         <button onClick={()=>toggleLikeReel(r)} style={{background:"none",border:"none",cursor:"pointer",textAlign:"center"}}>
           <div style={{fontSize:26,filter:isLiked?"none":"grayscale(0.3)"}}>{isLiked?"\u2764\uFE0F":"\u{1F90D}"}</div>
-          <span style={{fontSize:10,color:"#ffffffcc",fontWeight:600}}>{isLiked?(parseInt(r.likes)+1)+(r.likes.includes("M")?"M":"K"):r.likes}</span>
+          <span style={{fontSize:10,color:"#ffffffcc",fontWeight:600}}>{isLiked?"Liked":"Like"}</span>
         </button>
-        <button onClick={()=>setPop({type:"comments",r})} style={{background:"none",border:"none",cursor:"pointer",textAlign:"center"}}>
-          <div style={{fontSize:26}}>{"\u{1F4AC}"}</div>
-          <span style={{fontSize:10,color:"#ffffffcc",fontWeight:600}}>189</span>
-        </button>
+        
         <button onClick={()=>shareReel(r)} style={{background:"none",border:"none",cursor:"pointer",textAlign:"center"}}>
           <div style={{fontSize:26}}>{"\u{1F4E4}"}</div>
           <span style={{fontSize:10,color:"#ffffffcc",fontWeight:600}}>Share</span>
@@ -2128,12 +2227,63 @@ export default function App(){
   };
 
   // ── FOOD TRACKER — Manual Entry + AI Lookup + Database ──
-  const Food=()=>{const cats=["all","breakfast","lunch","snack","drink","sweet","fruit"];const ff=FOOD_DB.filter(f=>(fc==="all"||f.category===fc)&&(!fs||f.name.toLowerCase().includes(fs.toLowerCase())||f.region.toLowerCase().includes(fs.toLowerCase())));const tl=u.foodLog||[];const tots=tl.reduce((a,f)=>({cal:a.cal+f.cal,protein:a.protein+(f.protein||0),carbs:a.carbs+(f.carbs||0),fat:a.fat+(f.fat||0)}),{cal:0,protein:0,carbs:0,fat:0});
+  // ── FOOD — v1.6.0 redesign: calorie ring, meals of the day, search incl. Indian Nutrient Databank dishes ──
+  const Food=()=>{const cats=["all","breakfast","lunch","snack","drink","sweet","fruit"];const tl=u.foodLog||[];const tots=tl.reduce((a,f)=>({cal:a.cal+(Number(f.cal)||0),protein:a.protein+(Number(f.protein)||0),carbs:a.carbs+(Number(f.carbs)||0),fat:a.fat+(Number(f.fat)||0)}),{cal:0,protein:0,carbs:0,fat:0});
+    const target=kcalTarget(u);const pT=proteinTarget(u);const left=target-Math.round(tots.cal);
+    const R=54,C=2*Math.PI*R,pc=Math.min(tots.cal/target,1);
+    const SURF={background:"#16141B",border:"1px solid rgba(255,255,255,0.08)"};
+    const bar=(l,v,t,c)=><div style={{flex:1}}><div style={{display:"flex",justifyContent:"space-between",fontSize:12,color:"#B4AEB8",marginBottom:4}}><span>{l}</span><span style={{color:"#F5F2EE",fontWeight:600}}>{Math.round(v)}{t?"/"+t:""} g</span></div><div style={{height:6,borderRadius:3,background:"rgba(255,255,255,0.08)",overflow:"hidden"}}><div style={{width:`${Math.min(100,t?v/t*100:0)}%`,height:"100%",background:c,borderRadius:3}}/></div></div>;
+    const chip=on=>({minHeight:36,padding:"0 12px",borderRadius:18,background:on?"#FF6B35":"#211E27",border:"1px solid "+(on?"#FF6B35":"rgba(255,255,255,0.08)"),color:on?"#1B0D06":"#B4AEB8",fontSize:12,fontWeight:700,cursor:"pointer",whiteSpace:"nowrap",flexShrink:0,fontFamily:"inherit"});
+    const res=searchFoods(fs,fc,30);
+    const addBtn=f=><button onClick={()=>addFood(f,foodMeal,foodPortion)} aria-label={"Add "+f.name} style={{background:"#FF6B35",border:"none",borderRadius:10,width:40,height:40,color:"#1B0D06",fontSize:20,fontWeight:700,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}>+</button>;
+    const item=(f,i,k)=><div key={k+i} style={{...SURF,borderRadius:14,padding:"10px 12px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center",gap:10}}><div style={{flex:1,minWidth:0}}><p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name}</p><p style={{fontSize:11,color:"#8F8894",marginTop:2}}>{f.serving?f.serving+" · ":""}{f.region==="INDB"?"":f.region+" · "}P {f.protein}g · C {f.carbs}g · F {f.fat}g</p></div><span style={{fontSize:14,fontWeight:700,color:"#FF6B35",flexShrink:0}}>{Math.round(f.cal*foodPortion)}</span>{addBtn(f)}</div>;
   return <div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1}}>
-    <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:20}}><button onClick={()=>setTab("home")} style={BB}>{"\u2190"}</button><h1 style={{fontSize:22,fontWeight:800,color:"#F5F2EE"}}>Food Tracker {"\u{1F37D}\uFE0F"}</h1></div>
-    {/* Daily Summary */}
-    <div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:18,padding:20,marginBottom:18,position:"relative",overflow:"hidden"}}><p style={{fontSize:11,color:"#ffffffaa",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>Today's Intake</p><div style={{display:"flex",alignItems:"baseline",gap:6,marginBottom:10}}><span style={{fontSize:42,fontWeight:900,color:"#F5F2EE"}}>{tots.cal}</span><span style={{fontSize:15,color:"#ffffffcc"}}>/ 2000 kcal</span></div><div style={{background:"#ffffff30",borderRadius:6,height:8,marginBottom:12,overflow:"hidden"}}><div style={{width:`${Math.min((tots.cal/2e3)*100,100)}%`,height:"100%",background:"#FF6B35",borderRadius:6,transition:"width .3s"}}/></div><div style={{display:"flex",gap:16}}><div><span style={{fontSize:11,color:"#ffffffaa"}}>Protein</span><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{tots.protein}g</p></div><div><span style={{fontSize:11,color:"#ffffffaa"}}>Carbs</span><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{tots.carbs}g</p></div><div><span style={{fontSize:11,color:"#ffffffaa"}}>Fat</span><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{tots.fat}g</p></div><div><span style={{fontSize:11,color:"#ffffffaa"}}>Items</span><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{tl.length}</p></div></div></div>
+    <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:16}}><button onClick={()=>setTab("home")} aria-label="Back to home" style={BB}>{"←"}</button><h1 style={{fontSize:22,fontWeight:800,color:"#F5F2EE"}}>Food</h1></div>
 
+    {/* Today: calorie ring + macros */}
+    <div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.26), rgba(255,107,53,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:22,padding:18,marginBottom:12}}>
+      <div style={{display:"flex",alignItems:"center",gap:16}}>
+        <svg viewBox="0 0 132 132" width="124" height="124" aria-hidden="true" style={{flexShrink:0}}><circle cx="66" cy="66" r={R} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="12"/><circle cx="66" cy="66" r={R} fill="none" stroke="#FF6B35" strokeWidth="12" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C*(1-pc)} transform="rotate(-90 66 66)" style={{transition:"stroke-dashoffset .4s"}}/><text x="66" y="62" textAnchor="middle" fill="#F5F2EE" fontSize="26" fontWeight="800" fontFamily="Outfit,sans-serif">{Math.abs(left).toLocaleString("en-IN")}</text><text x="66" y="82" textAnchor="middle" fill="#B4AEB8" fontSize="12" fontFamily="Outfit,sans-serif">{left>=0?"kcal left":"kcal above"}</text></svg>
+        <div style={{flex:1,minWidth:0}}>
+          <p style={{fontSize:12,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8",textTransform:"uppercase"}}>Today</p>
+          <p style={{fontSize:28,fontWeight:800,color:"#F5F2EE",lineHeight:1.1,marginTop:4}}>{Math.round(tots.cal).toLocaleString("en-IN")}<span style={{fontSize:13,color:"#B4AEB8",fontWeight:600}}> kcal eaten</span></p>
+          <label style={{display:"flex",alignItems:"center",gap:6,marginTop:8,fontSize:12,color:"#B4AEB8"}}>Target
+            <select value={u.kcalGoal||0} onChange={e=>setU(x=>({...x,kcalGoal:Number(e.target.value)}))} aria-label="Daily calorie target" style={{background:"#211E27",color:"#F5F2EE",border:"1px solid rgba(255,255,255,0.1)",borderRadius:10,minHeight:36,padding:"0 8px",fontSize:12}}>
+              <option value={0}>{"Auto ("+kcalTarget({...u,kcalGoal:0})+")"}</option>{KCAL_GOALS.map(k=><option key={k} value={k}>{k} kcal</option>)}
+            </select></label>
+        </div>
+      </div>
+      <div style={{display:"flex",gap:12,marginTop:14}}>{bar("Protein",tots.protein,pT,"#7BD88F")}{bar("Carbs",tots.carbs,0,"#FFB84D")}{bar("Fat",tots.fat,0,"#F5A3C7")}</div>
+    </div>
+
+    {/* Meals of the day */}
+    {MEALS.map(([m,l,e])=>{const items=tl.filter(f=>mealOfItem(f)===m);const kc=items.reduce((a,f)=>a+(Number(f.cal)||0),0);return <div key={m} style={{...SURF,borderRadius:18,padding:"10px 14px",marginBottom:8}}>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,minHeight:44}}>
+        <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:20}}>{e}</span><div><p style={{fontSize:15,fontWeight:700,color:"#F5F2EE"}}>{l}</p><p style={{fontSize:12,color:"#8F8894"}}>{items.length?Math.round(kc)+" kcal":"Nothing yet"}</p></div></div>
+        <button onClick={()=>openMealSheet(m)} style={{minHeight:40,padding:"0 14px",borderRadius:20,background:"#211E27",border:"1px solid rgba(255,107,53,0.4)",color:"#FF6B35",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>+ Add</button>
+      </div>
+      {items.map(f=><div key={f.id} style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,minHeight:40,borderTop:"1px solid rgba(255,255,255,0.06)"}}><span style={{fontSize:13,color:"#F5F2EE",flex:1,minWidth:0,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name}</span><span style={{fontSize:13,color:"#B4AEB8"}}>{Math.round(f.cal)} kcal</span><button onClick={()=>removeFood(f.id)} aria-label={"Remove "+f.name} style={{width:36,height:36,border:"none",background:"transparent",color:"#8F8894",fontSize:16,cursor:"pointer"}}>{"✕"}</button></div>)}
+    </div>})}
+
+    {/* Add food */}
+    <div style={{...SURF,borderRadius:20,padding:14,marginTop:16,marginBottom:12}}>
+      <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:10}}>Add food</p>
+      <p style={{fontSize:12,color:"#8F8894",marginBottom:6}}>Log to</p>
+      <div style={{display:"flex",gap:6,overflowX:"auto",paddingBottom:4,marginBottom:10}}>{MEALS.map(([m,l])=><button key={m} onClick={()=>setFoodMeal(m)} aria-pressed={foodMeal===m} style={chip(foodMeal===m)}>{l}</button>)}</div>
+      <div role="tablist" style={{display:"grid",gridTemplateColumns:"repeat(4, minmax(0, 1fr))",gap:4,padding:4,borderRadius:14,background:"#211E27",marginBottom:12}}>{[["search","Search"],["scan","Scan"],["type","AI type"],["manual","Manual"]].map(([k,l])=><button key={k} role="tab" aria-selected={foodMode===k} onClick={()=>setFoodMode(k)} style={{minHeight:40,border:"none",borderRadius:10,background:foodMode===k?"#FF6B35":"transparent",color:foodMode===k?"#1B0D06":"#B4AEB8",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>{l}</button>)}</div>
+      {foodMode==="search"&&<div>
+        <div style={{position:"relative",marginBottom:10}}><span style={{position:"absolute",left:14,top:"50%",transform:"translateY(-50%)",fontSize:16}}>{"\u{1F50D}"}</span><input value={fs} onChange={e=>setFs(e.target.value)} placeholder={"Search "+(indb?(FOOD_DB.length+indb.length).toLocaleString("en-IN"):"1,000")+"+ Indian foods"} aria-label="Search foods" style={{...IS,paddingLeft:40}}/></div>
+        <div style={{display:"flex",gap:6,overflowX:"auto",paddingBottom:6,marginBottom:6}}>{cats.map(c=><button key={c} onClick={()=>setFc(c)} style={chip(fc===c)}>{c==="all"?"All":c[0].toUpperCase()+c.slice(1)}</button>)}</div>
+        <div style={{display:"flex",alignItems:"center",gap:6,marginBottom:10}}><span style={{fontSize:12,color:"#8F8894",marginRight:2}}>Portion</span>{[0.5,1,1.5,2].map(q=><button key={q} onClick={()=>setFoodPortion(q)} aria-pressed={foodPortion===q} style={chip(foodPortion===q)}>{portionLabel(q)}{"×"}</button>)}</div>
+        <div style={{maxHeight:420,overflowY:"auto"}}>
+          {res.main.map((f,i)=>item(f,i,"m"))}
+          {res.more.length>0&&<p style={{fontSize:12,fontWeight:700,letterSpacing:1,color:"#8F8894",textTransform:"uppercase",margin:"10px 0 8px"}}>More Indian dishes ({res.moreCount})</p>}
+          {res.more.map((f,i)=>item(f,i,"x"))}
+          {!res.main.length&&!res.more.length&&<p style={{textAlign:"center",color:"#B4AEB8",padding:24,fontSize:14}}>{indb?"No match. Try “AI type” for any dish.":"Loading more dishes..."}</p>}
+        </div>
+        <p style={{fontSize:10,color:"#8F8894",lineHeight:1.5,marginTop:8}}>More dishes: Indian Nutrient Databank (INDB), Vijayakumar et al., Curr Dev Nutr 2024. Values are estimates per serving.</p>
+      </div>}
+      {foodMode==="scan"&&<div>
     {/* AI Food Scanner — Pro feature with 1 free/week */}
     <div style={{background:"rgba(255,255,255,0.1)",borderRadius:16,padding:2,marginBottom:14}}>
       <div style={{background:"#16141B",borderRadius:14,padding:14}}>
@@ -2154,12 +2304,14 @@ export default function App(){
             </div>
             <span style={{fontSize:18,fontWeight:800,color:"#8CC8FF"}}>{scanResult.cal} kcal</span>
           </div>
-          <button onClick={()=>{addFood({name:scanResult.name,cal:scanResult.cal,protein:scanResult.protein,carbs:scanResult.carbs,fat:scanResult.fat,region:"AI Scan"});setScanResult(null)}} style={{...BP,width:"100%",fontSize:13,padding:"10px"}}>{"\u2705"} Add to Food Log</button>
+          <button onClick={()=>{addFood({name:scanResult.name,cal:scanResult.cal,protein:scanResult.protein,carbs:scanResult.carbs,fat:scanResult.fat,region:"AI Scan"},foodMeal);setScanResult(null)}} style={{...BP,width:"100%",fontSize:13,padding:"10px"}}>{"\u2705"} Add to Food Log</button>
         </div>}
         {scanResult&&scanResult.error&&<p style={{fontSize:12,color:"#E94560",marginTop:8}}>{scanResult.error}</p>}
       </div>
     </div>
 
+      </div>}
+      {foodMode==="type"&&<div>
     {/* AI Food Calculator (text input) — Pro with 1 free/week */}
     <div style={{background:"rgba(255,255,255,0.1)",borderRadius:16,padding:2,marginBottom:14}}>
       <div style={{background:"#16141B",borderRadius:14,padding:14}}>
@@ -2180,12 +2332,14 @@ export default function App(){
             </div>
             <span style={{fontSize:18,fontWeight:800,color:"#7BD88F"}}>{textFoodResult.cal} kcal</span>
           </div>
-          <button onClick={()=>{addFood({name:textFoodResult.name,cal:textFoodResult.cal,protein:textFoodResult.protein,carbs:textFoodResult.carbs,fat:textFoodResult.fat,region:"AI Calc"});setTextFoodResult(null);setTextFoodName("");setTextFoodQty("")}} style={{...BP,width:"100%",fontSize:13,padding:"10px"}}>{"\u2705"} Add to Food Log</button>
+          <button onClick={()=>{addFood({name:textFoodResult.name,cal:textFoodResult.cal,protein:textFoodResult.protein,carbs:textFoodResult.carbs,fat:textFoodResult.fat,region:"AI Calc"},foodMeal);setTextFoodResult(null);setTextFoodName("");setTextFoodQty("")}} style={{...BP,width:"100%",fontSize:13,padding:"10px"}}>{"\u2705"} Add to Food Log</button>
         </div>}
         {textFoodResult&&textFoodResult.error&&<p style={{fontSize:12,color:"#E94560",marginTop:8}}>{textFoodResult.error}</p>}
       </div>
     </div>
 
+      </div>}
+      {foodMode==="manual"&&<div>
     {/* Manual Food Entry */}
     <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:14,border:"1px solid rgba(255,255,255,0.06)"}}>
       <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:10}}>{"\u270D\uFE0F"} Add Food Manually</p>
@@ -2197,14 +2351,11 @@ export default function App(){
         <input value={manualFood.grams} onChange={e=>setManualFood(f=>({...f,grams:e.target.value}))} placeholder="Grams" type="text" inputMode="numeric" pattern="[0-9]*" style={{...IS,fontSize:13,padding:"8px 10px"}} />
         <input value={manualFood.cal} onChange={e=>setManualFood(f=>({...f,cal:e.target.value}))} placeholder="Calories (kcal)" type="text" inputMode="numeric" pattern="[0-9]*" style={{...IS,fontSize:13,padding:"8px 10px"}} />
       </div>
-      <button onClick={()=>{if(manualFood.name&&manualFood.cal>0){addFood({name:`${manualFood.name}${manualFood.grams?` (${manualFood.grams}g)`:""}`,cal:Number(manualFood.cal),protein:0,carbs:0,fat:0,category:"snack",region:manualFood.cuisine||"Custom"});setManualFood({name:"",cuisine:"",grams:"",cal:""})}}} disabled={!manualFood.name||!manualFood.cal} style={{...BP,width:"100%",fontSize:13,padding:"10px",opacity:manualFood.name&&manualFood.cal?1:.4}}>Add to Log {"\u2795"}</button>
+      <button onClick={()=>{if(manualFood.name&&manualFood.cal>0){addFood({name:`${manualFood.name}${manualFood.grams?` (${manualFood.grams}g)`:""}`,cal:Number(manualFood.cal),protein:0,carbs:0,fat:0,category:"snack",region:manualFood.cuisine||"Custom"},foodMeal);setManualFood({name:"",cuisine:"",grams:"",cal:""})}}} disabled={!manualFood.name||!manualFood.cal} style={{...BP,width:"100%",fontSize:13,padding:"10px",opacity:manualFood.name&&manualFood.cal?1:.4}}>Add to Log {"\u2795"}</button>
     </div>
 
-    {/* Search Database */}
-    <div style={{position:"relative",marginBottom:12}}><span style={{position:"absolute",left:14,top:"50%",transform:"translateY(-50%)",fontSize:16}}>{"\u{1F50D}"}</span><input value={fs} onChange={e=>setFs(e.target.value)} placeholder="Search 200+ foods, region..." style={{...IS,paddingLeft:40}}/></div>
-    <div style={{display:"flex",gap:6,overflowX:"auto",paddingBottom:8,marginBottom:14}}>{cats.map(c=><button key={c} onClick={()=>setFc(c)} style={{background:fc===c?"#FF6B35":"#211E27",border:"none",borderRadius:10,padding:"6px 14px",color:fc===c?"#fff":"#B4AEB8",fontSize:12,fontWeight:600,cursor:"pointer",whiteSpace:"nowrap",flexShrink:0}}>{c==="all"?"All":c[0].toUpperCase()+c.slice(1)}</button>)}</div>
-    <div style={{maxHeight:300,overflowY:"auto"}}>{ff.slice(0,30).map((f,i)=><div key={i} style={{background:"#16141B",border:"1px solid rgba(255,255,255,0.06)",borderRadius:12,padding:12,marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}><div style={{flex:1,minWidth:0}}><p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name}</p><p style={{fontSize:11,color:"#B4AEB8",marginTop:2}}>{f.region} · P:{f.protein}g C:{f.carbs}g F:{f.fat}g</p></div><div style={{display:"flex",alignItems:"center",gap:10,flexShrink:0}}><span style={{fontSize:14,fontWeight:700,color:"#FF6B35"}}>{f.cal}</span><button onClick={()=>addFood(f)} style={{background:"#FF6B35",border:"none",borderRadius:8,width:32,height:32,color:"#1B0D06",fontSize:16,fontWeight:700,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center"}}>+</button></div></div>)}{ff.length===0&&<p style={{textAlign:"center",color:"#B4AEB8",padding:32,fontSize:14}}>No foods found</p>}</div>
-    {tl.length>0&&<div style={{marginTop:20}}><h3 style={{fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:10}}>Today's Log ({tl.length})</h3>{tl.slice(0,10).map((f,i)=><div key={f.id||i} style={{display:"flex",justifyContent:"space-between",padding:"8px 0",borderBottom:"1px solid rgba(255,255,255,0.06)"}}><span style={{fontSize:13,color:"#B4AEB8"}}>{f.name}</span><span style={{fontSize:13,color:"#FF6B35",fontWeight:600}}>{f.cal} kcal</span></div>)}</div>}
+      </div>}
+    </div>
   </div>};
 
   // ── ACTIVITY TRACKER — Sensors Enabled ──
@@ -2348,31 +2499,51 @@ export default function App(){
         </div>
       </div>}
 
-      {/* ── SLEEP ── */}
-      {at==="sleep"&&<div>
+      {/* ── SLEEP — v1.6.0: Good night / Good morning check-ins, nights timeline, sleep debt, bedtime rhythm ── */}
+      {at==="sleep"&&(()=>{const ss=sleepStats(u);const ck=u.checkins||{};const hr=new Date().getHours();const night=hr>=18||hr<4;const tapped=bedTappedTonight();
+        const nights=sl.filter(s=>s&&s.bed&&s.wake).slice(0,7).reverse();
+        const pos=d=>{const x=new Date(d);let m=x.getHours()*60+x.getMinutes();if(m<720)m+=1440;return Math.max(0,Math.min(1,(m-1200)/900))}; // 20:00 → 11:00
+        return <div>
         <div style={{...glow("140,200,255"),borderRadius:24,padding:"22px 18px",marginBottom:12,textAlign:"center"}}>
           <p style={lbl}>Last night</p>
-          <div style={{...big,marginTop:10}}>{u.sleepHours||0}</div>
-          <p style={{fontSize:14,color:"#B4AEB8"}}>hours</p>
-          <p style={{fontSize:13,fontWeight:600,color:(u.sleepHours||0)>=8?"#8CC8FF":"#B4AEB8",marginTop:10}}>{(u.sleepHours||0)>=8?"Goal met. Well rested.":((8-(u.sleepHours||0)).toFixed(1)+" h short of your 8 h goal")}</p>
+          <div style={{...big,marginTop:10}}>{u.sleepHours?fmtDur(u.sleepHours):"--"}</div>
+          <p style={{fontSize:13,fontWeight:600,color:(u.sleepHours||0)>=ss.goal?"#8CC8FF":"#B4AEB8",marginTop:10}}>{!u.sleepHours?"Not logged yet today":(u.sleepHours||0)>=ss.goal?"Goal met. Well rested.":(ss.goal-(u.sleepHours||0)).toFixed(1)+" h below your "+ss.goal+" h goal"}</p>
+          <div style={{display:"flex",gap:8,marginTop:16}}>
+            {night&&<button onClick={tapped?undefined:goodNight} disabled={tapped} style={{...btn("#8CC8FF"),flex:1,opacity:tapped?.6:1}}>{tapped?"\u{1F319} Sleep started":"\u{1F319} Good night"}</button>}
+            <button onClick={openSleepSheet} style={{...(night?ghost:btn("#8CC8FF")),flex:1}}>{"☀️ Log last night"}</button>
+          </div>
         </div>
+        {ss.nights>0&&<div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8,marginBottom:12}}>
+          {[[fmtDur(ss.avg),"7-night average"],[ss.debt>0?ss.debt.toFixed(1)+" h":"0 h","Catch-up needed"],[ss.spread===null?"--":ss.spread<=30?"Steady":ss.spread<=60?"Fairly steady":"Varies","Bedtime rhythm"]].map(([v,l],k)=><div key={k} style={{...SURF,borderRadius:16,padding:"12px 8px",textAlign:"center"}}><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{v}</p><p style={{fontSize:11,color:"#B4AEB8",marginTop:2}}>{l}</p></div>)}
+        </div>}
+        {nights.length>0&&<div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
+          <p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",marginBottom:10}}>Your nights</p>
+          <div style={{display:"flex",justifyContent:"space-between",fontSize:10,color:"#8F8894",marginLeft:40,marginBottom:4}}><span>8 PM</span><span>12 AM</span><span>4 AM</span><span>8 AM</span><span>11 AM</span></div>
+          {nights.map((n,k)=>{const a=pos(n.bed),b=Math.max(a+0.02,pos(n.wake));return <div key={k} style={{display:"flex",alignItems:"center",gap:8,minHeight:28}}>
+            <span style={{width:32,fontSize:11,color:"#8F8894"}}>{new Date(n.wake).toLocaleDateString([],{weekday:"short"})}</span>
+            <div style={{flex:1,position:"relative",height:12,borderRadius:6,background:"rgba(255,255,255,0.05)"}}><div title={clockOf(new Date(n.bed))+" → "+clockOf(new Date(n.wake))} style={{position:"absolute",left:`${a*100}%`,width:`${(b-a)*100}%`,top:0,bottom:0,borderRadius:6,background:Number(n.value)>=ss.goal?"#8CC8FF":"#5A6B85"}}/></div>
+            <span style={{width:44,fontSize:11,color:"#B4AEB8",textAlign:"right"}}>{Number(n.value).toFixed(1)}h</span>
+          </div>})}
+        </div>}
         <div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
-          <p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",marginBottom:10}}>How long did you sleep?</p>
+          <p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",marginBottom:10}}>Or enter hours</p>
           <div style={{display:"flex",gap:8,marginBottom:10}}>
             <input type="text" inputMode="decimal" pattern="[0-9.]*" aria-label="Hours slept" value={sli} onChange={e=>setSli(e.target.value)} placeholder="Hours" style={inp}/>
-            <button onClick={()=>{if(sli>0){logAct("sleep",sli);setSli("")}}} disabled={!sli||sli<=0} style={addBtn(sli>0,"#8CC8FF")}>Log</button>
+            <button onClick={()=>{if(sli>0){logSleep(sli,null,null,null);setSli("")}}} disabled={!sli||sli<=0} style={addBtn(sli>0,"#8CC8FF")}>Log</button>
           </div>
-          <div style={{display:"flex",flexWrap:"wrap",gap:8}}>{[5,6,7,8,9].map(v=><button key={v} onClick={()=>logAct("sleep",v)} style={chip("#8CC8FF")}>{v} h</button>)}</div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:8}}>{[5,6,7,8,9].map(v=><button key={v} onClick={()=>logSleep(v,null,null,null)} style={chip("#8CC8FF")}>{v} h</button>)}</div>
         </div>
         {sl.length>0&&<div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
           <p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",marginBottom:12}}>Last {Math.min(sl.length,7)} nights</p>
           <div style={{display:"flex",gap:8,alignItems:"flex-end",height:130}}>{sl.slice(0,7).reverse().map((s,i)=>{const hgt=Math.max(8,Math.min(Number(s.value)/12,1)*96);return <div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"flex-end",gap:4,height:"100%"}}>
             <span style={{fontSize:11,color:"#B4AEB8"}}>{s.value}h</span>
-            <div style={{width:"100%",maxWidth:28,height:hgt,borderRadius:8,background:Number(s.value)>=8?"#8CC8FF":"#3A3542"}}/>
+            <div style={{width:"100%",maxWidth:28,height:hgt,borderRadius:8,background:Number(s.value)>=ss.goal?"#8CC8FF":"#3A3542"}}/>
             <span style={{fontSize:11,color:"#8F8894"}}>{new Date(s.date).toLocaleDateString([],{weekday:"short"})}</span>
           </div>})}</div>
         </div>}
-      </div>}
+        {!ck.sleep&&<button onClick={()=>setTab("stats")} style={{...SURF,width:"100%",borderRadius:16,padding:14,textAlign:"left",cursor:"pointer",marginBottom:12,fontFamily:"inherit"}}><p style={{fontSize:14,fontWeight:700,color:"#F5F2EE"}}>{"\u{1F514} Turn on sleep check-ins"}</p><p style={{fontSize:12,color:"#B4AEB8",marginTop:4,lineHeight:1.5}}>A Good night reminder at your bedtime and a one-tap Good morning. Profile {"→"} Reminders.</p></button>}
+        <p style={{fontSize:11,color:"#8F8894",lineHeight:1.5,marginBottom:12}}>FitStreak counts time in bed from your taps and app use. It does not measure sleep stages.</p>
+      </div>})()}
 
       {/* Recent */}
       {(u.activityLog||[]).filter(a=>a.type!=="workout").length>0&&<div style={{...SURF,borderRadius:20,padding:"8px 16px",marginTop:4,marginBottom:12}}>
@@ -2446,10 +2617,10 @@ export default function App(){
             <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Goal Tracker</p>
             <p style={{fontSize:11,color:"#B4AEB8"}}>Set & achieve targets</p>
           </button>
-          <button onClick={()=>{if(isPro)alert("You have 3 freeze tokens!");else{setPaywallFeature("Streak Freeze");setShowPaywall(true)}}} style={{background:"#16141B",border:"1px solid #11998e30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
+          <button onClick={()=>alert("You have "+(u.freezeTokens||0)+" streak freeze token"+((u.freezeTokens||0)===1?"":"s")+".\n\nIf you skip a day, a token is used automatically and your streak stays safe.")} style={{background:"#16141B",border:"1px solid #11998e30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
             <div style={{fontSize:28,marginBottom:8}}>{"\u{1F9CA}"}</div>
             <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Streak Freeze</p>
-            <p style={{fontSize:11,color:"#B4AEB8"}}>3 tokens/month</p>
+            <p style={{fontSize:11,color:"#B4AEB8"}}>{(u.freezeTokens||0)+" token"+((u.freezeTokens||0)===1?"":"s")+" saved"}</p>
           </button>
         </div>
       </div>}
@@ -2636,7 +2807,7 @@ export default function App(){
         
         <div style={{background:"#16141B",borderRadius:12,padding:14,marginBottom:14}}>
           <p style={{fontSize:12,color:"#B4AEB8",marginBottom:10,fontWeight:600}}>EVERYTHING IN PRO:</p>
-          {["\u{1F4AC} AI Coach Chat (unlimited)","\u{1F4CA} Daily Smart Reports","\u{1F4C8} Weekly Progress Reports","\u{1F4AA} Body Measurement Tracking","\u{1F3AF} Custom Goal Tracker","\u2764\uFE0F Heart Rate Logging","\u{1F9CA} 3 Streak Freeze tokens/month","\u{1F6AB} Ad-free experience","\u{1F451} Exclusive Pro badge"].map((f,i)=>
+          {["\u{1F4AC} AI Coach chat that remembers you","\u2728 Daily personal coach note","\u{1F4C8} Weekly Review + personal challenge","\u{1F3AF} Evening goal summary (workouts, steps)","\u{1F4F7} Unlimited AI food scan & calculator","\u{1F9CD} AI form check","\u{1F4AA} Body stats & goal tracker"].map((f,i)=>
             <p key={i} style={{fontSize:12,color:"#F5F2EE",marginBottom:6,display:"flex",alignItems:"center",gap:6}}><span style={{color:"#7BD88F"}}>{"\u2713"}</span> {f}</p>
           )}
         </div>
@@ -2659,16 +2830,34 @@ export default function App(){
   };
 
   // ── CHALLENGES ──
-  const Challenges=()=><div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1}}>
-    <h1 style={{fontSize:24,fontWeight:800,color:"#F5F2EE",marginBottom:4}}>Challenges</h1><p style={{fontSize:13,color:"#B4AEB8",marginBottom:20}}>Compete & earn XP</p>
-    <div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",borderRadius:16,padding:18,marginBottom:20,border:"1px solid rgba(255,255,255,0.06)"}}>
-      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}><h3 style={{fontSize:15,fontWeight:700,color:"#F5F2EE"}}>{"\u{1F3C6}"} Leaderboard</h3><div style={{display:"flex",gap:4}}>{["weekly","alltime"].map(t=><button key={t} onClick={()=>setLt(t)} style={{background:lt===t?"#FF6B35":"transparent",border:"none",borderRadius:8,padding:"3px 10px",color:lt===t?"#fff":"#B4AEB8",fontSize:11,fontWeight:600,cursor:"pointer"}}>{t==="weekly"?"Weekly":"All"}</button>)}</div></div>
-      <div style={{background:"#FF6B3515",border:"1px solid #FF6B3530",borderRadius:10,padding:10,marginBottom:10,display:"flex",justifyContent:"space-between"}}><div style={{display:"flex",gap:8,alignItems:"center"}}><span style={{fontSize:13,fontWeight:700,color:"#FF6B35"}}>#{LEADERBOARD.filter(l=>l.xp>u.xp).length+1}</span><span style={{fontSize:13,fontWeight:600,color:"#F5F2EE"}}>{u.name} (You)</span></div><span style={{fontSize:12,color:"#FF6B35",fontWeight:600}}>{u.xp.toLocaleString()} XP</span></div>
-      {LEADERBOARD.slice(0,5).map((e,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"7px 0",borderBottom:i<4?"1px solid rgba(255,255,255,0.06)":"none"}}><div style={{display:"flex",alignItems:"center",gap:8}}><span style={{fontSize:12,fontWeight:700,color:i<3?["#FFD700","#C0C0C0","#CD7F32"][i]:"#B4AEB8",minWidth:18}}>#{i+1}</span><span style={{fontSize:14}}>{e.avatar}</span><span style={{fontSize:13,color:"#B4AEB8"}}>{e.name}</span></div><span style={{fontSize:12,color:"#B4AEB8",fontWeight:600}}>{e.xp.toLocaleString()}</span></div>)}
+  // v1.6.0: no made-up leaderboard (Rule 13). You compete with last week's you.
+  const Challenges=()=>{
+    const wk0=weekStartKey(new Date());const lw=new Date(wk0+"T00:00:00");lw.setDate(lw.getDate()-7);const wkPrev=dayKey(lw);const today=dayKey(new Date());
+    const wkOf=k=>(u.activityLog||[]).filter(a=>a&&a.type==="workout"&&a.date&&weekStartKey(a.date)===k).length;
+    const stepsOf=k=>(u.dayStats||[]).filter(x=>x&&x.d&&weekStartKey(x.d+"T12:00:00")===k&&x.d!==today).reduce((a,x)=>a+(x.s||0),0)+(k===wk0?(u.steps||0):0);
+    const minsOf=k=>(u.activityLog||[]).filter(a=>a&&a.type==="workout"&&a.date&&weekStartKey(a.date)===k).reduce((a,x)=>a+Number(x.value||0),0);
+    const rows=[["Workouts",wkOf(wk0),wkOf(wkPrev),""],["Active minutes",minsOf(wk0),minsOf(wkPrev),""],["Steps",stepsOf(wk0),stepsOf(wkPrev),""]];
+    const dow=(new Date().getDay()+6)%7+1;
+    const cp=challengeProgress();
+    return <div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1}}>
+    <h1 style={{fontSize:24,fontWeight:800,color:"#F5F2EE",marginBottom:4}}>Compete</h1><p style={{fontSize:13,color:"#B4AEB8",marginBottom:16}}>Beat your own last week & earn XP</p>
+    <div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",borderRadius:20,padding:18,marginBottom:14,border:"1px solid rgba(255,255,255,0.08)"}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"baseline",marginBottom:12}}><h3 style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{"\u{1F3C6}"} You vs last week</h3><span style={{fontSize:12,color:"#B4AEB8"}}>Day {dow} of 7</span></div>
+      {rows.map(([l,a,b])=>{const mx=Math.max(a,b,1);const ahead=a>=b;return <div key={l} style={{marginBottom:12}}>
+        <div style={{display:"flex",justifyContent:"space-between",fontSize:13,marginBottom:6}}><span style={{color:"#F5F2EE",fontWeight:600}}>{l}</span><span style={{color:ahead&&a>0?"#7BD88F":"#B4AEB8",fontWeight:600}}>{a>0&&ahead?(b>0?"Ahead! ":"")+"↑":b>a?(b-a).toLocaleString("en-IN")+" to match":""}</span></div>
+        <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:4}}><span style={{width:72,fontSize:11,color:"#B4AEB8"}}>This week</span><div style={{flex:1,height:10,borderRadius:5,background:"rgba(255,255,255,0.06)"}}><div style={{width:`${a/mx*100}%`,height:"100%",borderRadius:5,background:"#FF6B35"}}/></div><span style={{width:56,textAlign:"right",fontSize:12,fontWeight:700,color:"#F5F2EE"}}>{a.toLocaleString("en-IN")}</span></div>
+        <div style={{display:"flex",alignItems:"center",gap:8}}><span style={{width:72,fontSize:11,color:"#8F8894"}}>Last week</span><div style={{flex:1,height:10,borderRadius:5,background:"rgba(255,255,255,0.06)"}}><div style={{width:`${b/mx*100}%`,height:"100%",borderRadius:5,background:"#5A5560"}}/></div><span style={{width:56,textAlign:"right",fontSize:12,color:"#B4AEB8"}}>{b.toLocaleString("en-IN")}</span></div>
+      </div>})}
+      <p style={{fontSize:11,color:"#8F8894",lineHeight:1.5}}>Total XP {u.xp.toLocaleString("en-IN")} · best streak {u.longestStreak||0} days</p>
     </div>
-    <h3 style={{fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:12}}>Active Challenges</h3>
-    {CHALLENGES_DB.map(ch=>{const j=u.joinedChallenges.includes(ch.id);return <div key={ch.id} style={{background:"#16141B",border:"1px solid rgba(255,255,255,0.06)",borderRadius:14,padding:14,marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}><div style={{display:"flex",gap:10,alignItems:"center",flex:1,minWidth:0}}><span style={{fontSize:28}}>{ch.icon}</span><div style={{minWidth:0}}><p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{ch.name}</p><p style={{fontSize:11,color:"#B4AEB8"}}>{ch.days}d · {ch.participants.toLocaleString()} · +{ch.xpReward}XP</p></div></div><button onClick={()=>{if(!j){setU(x=>{const nb=[...x.badges];if(!nb.includes("challenge_1"))nb.push("challenge_1");return{...x,joinedChallenges:[...x.joinedChallenges,ch.id],badges:nb}});axp(20)}}} style={{background:j?"rgba(255,255,255,0.08)":"#FF6B35",border:"none",borderRadius:10,padding:"7px 14px",color:j?"#B4AEB8":"#1B0D06",fontSize:11,fontWeight:700,cursor:j?"default":"pointer",flexShrink:0}}>{j?"Joined \u2713":"Join"}</button></div>})}
-  </div>;
+    {cp&&cp.started&&<div style={{background:"#16141B",border:"1px solid rgba(255,184,77,0.3)",borderRadius:16,padding:14,marginBottom:14}}>
+      <p style={{fontSize:12,fontWeight:700,letterSpacing:1,color:"#FFB84D",textTransform:"uppercase",marginBottom:4}}>Your weekly challenge</p>
+      <p style={{fontSize:14,color:"#F5F2EE",fontWeight:600,lineHeight:1.4}}>{cp.c.text}</p>
+      <p style={{fontSize:12,color:"#B4AEB8",marginTop:6}}>{cp.wks}/{cp.tw} workouts{cp.tsd?` · ${cp.sd}/${cp.tsd} step days`:""}{cp.done?" ✅":""}</p>
+    </div>}
+    <h3 style={{fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:12}}>Challenges</h3>
+    {CHALLENGES_DB.map(ch=>{const j=u.joinedChallenges.includes(ch.id);return <div key={ch.id} style={{background:"#16141B",border:"1px solid rgba(255,255,255,0.06)",borderRadius:14,padding:14,marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center"}}><div style={{display:"flex",gap:10,alignItems:"center",flex:1,minWidth:0}}><span style={{fontSize:28}}>{ch.icon}</span><div style={{minWidth:0}}><p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{ch.name}</p><p style={{fontSize:11,color:"#B4AEB8"}}>{ch.desc} · {ch.days} days · +{ch.xpReward} XP</p></div></div><button onClick={()=>{if(!j){setU(x=>{const nb=[...x.badges];if(!nb.includes("challenge_1"))nb.push("challenge_1");return{...x,joinedChallenges:[...x.joinedChallenges,ch.id],badges:nb}});axp(20)}}} style={{background:j?"rgba(255,255,255,0.08)":"#FF6B35",border:"none",borderRadius:10,padding:"0 14px",minHeight:40,color:j?"#B4AEB8":"#1B0D06",fontSize:12,fontWeight:700,cursor:j?"default":"pointer",flexShrink:0}}>{j?"Joined ✓":"Join"}</button></div>})}
+  </div>};
 
   // ── PROFILE ──
   const Stats=()=>{const ub=BADGES_DB.filter(b=>u.badges.includes(b.id));const lb=BADGES_DB.filter(b=>!u.badges.includes(b.id));
@@ -2677,7 +2866,7 @@ export default function App(){
     <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:24}}>{[{l:"Workouts",v:u.workoutsCompleted,i:"\u{1F4AA}"},{l:"XP",v:u.xp.toLocaleString(),i:"\u26A1"},{l:"Streak",v:u.streak+"d",i:"\u{1F525}"},{l:"Minutes",v:u.totalMinutes,i:"\u23F1\uFE0F"},{l:"Badges",v:ub.length,i:"\u{1F3C5}"},{l:"Fit Age",v:u.fitnessAge||"?",i:"\u{1F9EC}"}].map((s,i)=><div key={i} style={{background:"#16141B",borderRadius:12,padding:12,textAlign:"center",border:"1px solid rgba(255,255,255,0.06)"}}><div style={{fontSize:22,marginBottom:4}}>{s.i}</div><p style={{fontSize:18,fontWeight:800,color:"#F5F2EE"}}>{s.v}</p><p style={{fontSize:10,color:"#B4AEB8"}}>{s.l}</p></div>)}</div>
     <h3 style={{fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:12}}>{"\u{1F3C5}"} Badges ({ub.length}/{BADGES_DB.length})</h3>
     <div style={{display:"grid",gridTemplateColumns:"1fr 1fr 1fr",gap:8,marginBottom:20}}>{ub.map(b=><div key={b.id} style={{background:"#16141B",borderRadius:12,padding:12,textAlign:"center",border:"1px solid #FF6B3530"}}><div style={{fontSize:26,marginBottom:2}}>{b.icon}</div><p style={{fontSize:10,fontWeight:700,color:"#F5F2EE"}}>{b.name}</p></div>)}{lb.map(b=><div key={b.id} style={{background:"#0B0A0E",borderRadius:12,padding:12,textAlign:"center",border:"1px solid rgba(255,255,255,0.06)",opacity:.35}}><div style={{fontSize:26,marginBottom:2,filter:"grayscale(1)"}}>{b.icon}</div><p style={{fontSize:10,fontWeight:700,color:"#B4AEB8"}}>{b.name}</p></div>)}</div>
-    <div style={{background:"radial-gradient(circle at 85% 0%, rgba(140,200,255,0.22), rgba(140,200,255,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:14,padding:18,marginBottom:18}}><h3 style={{fontSize:15,fontWeight:800,color:"#F5F2EE",marginBottom:4}}>Invite Friends {"\u2728"}</h3><p style={{fontSize:12,color:"#ffffffcc",marginBottom:10}}>5 invites = 1 month Pro free!</p><div style={{background:"rgba(255,255,255,0.12)",borderRadius:10,padding:10,display:"flex",justifyContent:"space-between",alignItems:"center"}}><span style={{fontSize:15,fontWeight:700,color:"#F5F2EE",letterSpacing:2}}>FITSTREAK-{u.name.toUpperCase().slice(0,4)}</span><button onClick={()=>setPop({type:"copied"})} style={{background:"#ffffff30",border:"none",borderRadius:8,padding:"5px 12px",color:"#F5F2EE",fontSize:11,fontWeight:600,cursor:"pointer"}}>Copy</button></div></div>
+    <div style={{background:"radial-gradient(circle at 85% 0%, rgba(140,200,255,0.22), rgba(140,200,255,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:14,padding:18,marginBottom:18}}><h3 style={{fontSize:15,fontWeight:800,color:"#F5F2EE",marginBottom:4}}>Train with friends {"\u2728"}</h3><p style={{fontSize:12,color:"#ffffffcc",marginBottom:10,lineHeight:1.5}}>Streaks are easier together. Send FitStreak to a friend and start a streak side by side.</p><button onClick={()=>{const url="https://play.google.com/store/apps/details?id=com.koushikdas.fitstreak";const text="I'm building a daily fitness streak on FitStreak. Join me! "+url;if(window.ReactNativeWebView){try{window.ReactNativeWebView.postMessage(JSON.stringify({type:"share",title:"FitStreak",text,url}));return}catch{}}if(navigator.share){navigator.share({title:"FitStreak",text,url}).catch(()=>{})}else{try{navigator.clipboard.writeText(text)}catch{};setPop({type:"copied"})}}} style={{width:"100%",minHeight:44,background:"#8CC8FF",border:"none",borderRadius:12,color:"#1B0D06",fontSize:14,fontWeight:700,cursor:"pointer"}}>{"\u{1F4E4} Share FitStreak"}</button></div>
     <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:14,border:"1px solid rgba(255,255,255,0.06)"}}>
       <p style={{fontSize:13,fontWeight:700,color:"#F5F2EE",marginBottom:10}}>{"\u{1F3C3}"} Your Favorite Sport</p>
       <p style={{fontSize:11,color:"#B4AEB8",marginBottom:10}}>Daily motivation based on your sport</p>
@@ -2703,8 +2892,8 @@ export default function App(){
       <p style={{fontSize:10,color:"#B4AEB8",lineHeight:1.5,marginTop:8}}>Your progress is stored on our secure server in India. See our <span onClick={()=>openExternal(window.location.origin+"/privacy.html")} style={{color:"#8CC8FF",textDecoration:"underline",cursor:"pointer"}}>Privacy Policy</span>.</p>
     </div>}
     <div style={{background:"#16141B",borderRadius:14,padding:14,marginBottom:14,border:"1px solid rgba(255,255,255,0.06)"}}>
-      <p style={{fontSize:13,fontWeight:700,color:"#F5F2EE",marginBottom:6}}>{"\u{1F514}"} Notifications</p>
-      <p style={{fontSize:11,color:"#B4AEB8",marginBottom:10,lineHeight:1.5}}>Smart reminders that learn when you like to work out. Always encouraging, at most 2 a day, never late at night.</p>
+      <p style={{fontSize:13,fontWeight:700,color:"#F5F2EE",marginBottom:6}}>{"\u{1F514}"} Reminders & check-ins</p>
+      <p style={{fontSize:11,color:"#B4AEB8",marginBottom:10,lineHeight:1.5}}>A workout reminder that learns your time and an evening summary of your day{isPro?" with your weekly goals":""}. Always encouraging, at most 2 a day (4 with check-ins on), never late at night except the bedtime check-in you set.</p>
       {(()=>{const cpr=u.coachPrefs||{};const learned=formatTime(reminderMinutes({workoutTimes:workoutTimesOf(u)}));let nx=null;try{nx=buildPlan(notifState(),new Date())[0]||null}catch{}
         const when=nx?(()=>{const d=new Date(nx.fireDate);const t0=new Date();t0.setHours(0,0,0,0);const dd=Math.round((new Date(d).setHours(0,0,0,0)-t0.getTime())/864e5);return(dd===0?"Today":dd===1?"Tomorrow":d.toLocaleDateString("en-IN",{weekday:"long"}))+", "+formatTime(d.getHours()*60+d.getMinutes())})():"";
         const chip=on=>({background:on?"#FF6B35":"#211E27",color:on?"#1B0D06":"#F5F2EE",border:"1px solid "+(on?"#FF6B35":"rgba(255,255,255,0.1)"),borderRadius:10,padding:"0 12px",minHeight:36,fontSize:12,fontWeight:700,cursor:"pointer"});
@@ -2724,6 +2913,23 @@ export default function App(){
             <span style={{fontSize:12,color:"#F5F2EE"}}>Morning coach note (8 AM)</span>
             <button onClick={()=>setCoachPref("morning",cpr.morning===false)} aria-pressed={cpr.morning!==false} style={chip(cpr.morning!==false)}>{cpr.morning!==false?"On":"Off"}</button>
           </div>}
+          {(()=>{const ck=u.checkins||{};const sel={background:"#211E27",color:"#F5F2EE",border:"1px solid rgba(255,255,255,0.1)",borderRadius:10,padding:"0 10px",minHeight:36,fontSize:12};const ct=checkinTimes({checkins:ck,mealTimes:u.mealTimes});
+            return <div style={{borderTop:"1px solid rgba(255,255,255,0.06)",paddingTop:10,marginTop:4,marginBottom:8}}>
+              <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginBottom:4}}>
+                <span style={{fontSize:12,color:"#F5F2EE"}}>{"\u{1F319} Sleep check-ins"}</span>
+                <button onClick={()=>setCheckin("sleep",!ck.sleep)} aria-pressed={!!ck.sleep} style={chip(!!ck.sleep)}>{ck.sleep?"On":"Off"}</button>
+              </div>
+              <p style={{fontSize:10,color:"#8F8894",lineHeight:1.5,marginBottom:8}}>Good night reminder 15 min before bedtime, one-tap Good morning after you wake.</p>
+              {ck.sleep&&<div style={{display:"flex",gap:8,marginBottom:8}}>
+                <label style={{flex:1,fontSize:11,color:"#B4AEB8"}}>Bedtime<select value={ck.bed||"23:00"} onChange={e=>setCheckin("bed",e.target.value)} style={{...sel,width:"100%",marginTop:4}}>{BED_TIMES.map(t=><option key={t} value={t}>{hmLabel(t)}</option>)}</select></label>
+                <label style={{flex:1,fontSize:11,color:"#B4AEB8"}}>Wake up<select value={ck.wake||"07:00"} onChange={e=>setCheckin("wake",e.target.value)} style={{...sel,width:"100%",marginTop:4}}>{WAKE_TIMES.map(t=><option key={t} value={t}>{hmLabel(t)}</option>)}</select></label>
+              </div>}
+              <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,marginBottom:4}}>
+                <span style={{fontSize:12,color:"#F5F2EE"}}>{"\u{1F35B} Meal check-ins"}</span>
+                <button onClick={()=>setCheckin("meals",!ck.meals)} aria-pressed={!!ck.meals} style={chip(!!ck.meals)}>{ck.meals?"On":"Off"}</button>
+              </div>
+              <p style={{fontSize:10,color:"#8F8894",lineHeight:1.5}}>{"A quick \u201Cwhat did you have?\u201D at breakfast ("+formatTime(ct.breakfast)+") and lunch ("+formatTime(ct.lunch)+"); dinner joins the evening summary. Times learn from when you log. Skipped once you've logged."}</p>
+            </div>})()}
           {nx&&<div style={{background:"#211E27",borderRadius:10,padding:10}}>
             <p style={{fontSize:10,letterSpacing:1,color:"#B4AEB8",marginBottom:3}}>{"NEXT REMINDER · "}{when.toUpperCase()}</p>
             <p style={{fontSize:12,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>{nx.title}</p>
@@ -2737,6 +2943,81 @@ export default function App(){
     <button onClick={()=>{if(confirm("Reset all data?")){setU({...DU});setScr("onboarding");setOs(0)}}} style={{width:"100%",background:"transparent",border:"1px solid #E9456030",borderRadius:12,padding:10,color:"#E94560",fontSize:12,cursor:"pointer"}}>Reset Account</button>
   </div>};
 
+  // ── CHECK-IN SHEET (v1.6.0) ── bottom sheet for Good morning / Good night / meal questions
+  const Sheet=()=>{
+    if(!sheet)return null;
+    const hi=coachLang==="hi";const nm=String(u.name||"").trim().split(/\s+/)[0]||"";
+    const wrap=(children,onClose)=><div onClick={onClose} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.72)",zIndex:120,display:"flex",alignItems:"flex-end",justifyContent:"center"}}>
+      <div role="dialog" aria-modal="true" onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:430,maxHeight:"88vh",overflowY:"auto",background:"#16141B",borderTop:"1px solid rgba(255,255,255,0.1)",borderRadius:"24px 24px 0 0",padding:"10px 20px calc(20px + env(safe-area-inset-bottom))",animation:"fadeIn .25s ease-out"}}>
+        <div style={{width:40,height:4,borderRadius:2,background:"rgba(255,255,255,0.18)",margin:"0 auto 14px"}}/>{children}
+      </div></div>;
+    const pill=(on,c)=>({minHeight:40,padding:"0 14px",borderRadius:20,background:on?(c||"#FF6B35"):"#211E27",border:"1px solid "+(on?(c||"#FF6B35"):"rgba(255,255,255,0.1)"),color:on?"#1B0D06":"#F5F2EE",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit"});
+    const primary=c=>({width:"100%",minHeight:52,border:"none",borderRadius:16,background:c||"#FF6B35",color:"#1B0D06",fontSize:15,fontWeight:700,cursor:"pointer",fontFamily:"inherit"});
+    const ghost={width:"100%",minHeight:44,border:"none",background:"transparent",color:"#B4AEB8",fontSize:14,fontWeight:600,cursor:"pointer",fontFamily:"inherit",marginTop:6};
+    const ck=u.checkins||{};
+
+    if(sheet.type==="bed")return wrap(<div style={{textAlign:"center"}}>
+      <div style={{fontSize:44}}>{"\u{1F319}"}</div>
+      <h2 style={{fontSize:22,fontWeight:800,color:"#F5F2EE",margin:"6px 0"}}>{hi?"Good night"+(nm?", "+nm:""):"Good night"+(nm?", "+nm:"")}</h2>
+      <p style={{fontSize:14,color:"#B4AEB8",lineHeight:1.5,marginBottom:18}}>{hi?"Sone ja rahe ho? Tap karo. Subah hum poochhenge neend kaisi rahi.":"Going to sleep now? Tap below. In the morning we'll ask how you slept."}</p>
+      <button onClick={goodNight} style={primary("#8CC8FF")}>{"\u{1F319} Good night"}</button>
+      <button onClick={()=>dismissSheet("bed")} style={ghost}>{hi?"Abhi nahi":"Not yet"}</button>
+    </div>,()=>dismissSheet("bed"));
+
+    if(sheet.type==="wake"){
+      const now=new Date();const g=sleepGuess(u,now);
+      const bed=g.bed?new Date(g.bed.getTime()+sleepAdj.b*6e4):null;const wake=new Date(now.getTime()+sleepAdj.w*6e4);
+      const hrs=bed?(wake-bed)/36e5:0;const valid=hrs>=1&&hrs<=14;
+      const step=(k,d)=><button aria-label={(d<0?"15 minutes earlier":"15 minutes later")} onClick={()=>setSleepAdj(x=>({...x,[k]:x[k]+d}))} style={{width:40,height:40,borderRadius:20,border:"1px solid rgba(255,255,255,0.12)",background:"#211E27",color:"#F5F2EE",fontSize:18,cursor:"pointer"}}>{d<0?"\u2212":"+"}</button>;
+      const row=(label,k,d)=><div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8,minHeight:52,borderTop:"1px solid rgba(255,255,255,0.06)"}}>
+        <span style={{fontSize:13,color:"#B4AEB8",width:70}}>{label}</span>{step(k,-15)}<span style={{flex:1,textAlign:"center",fontSize:18,fontWeight:700,color:"#F5F2EE"}}>{clockOf(d)}</span>{step(k,15)}</div>;
+      const feel=[["tired","\u{1F634}",hi?"Thaka":"Tired"],["ok","\u{1F610}",hi?"Theek":"Okay"],["fresh","\u{1F603}",hi?"Fresh":"Fresh"]];
+      return wrap(<div>
+        <div style={{textAlign:"center"}}><div style={{fontSize:40}}>{"\u2600\uFE0F"}</div>
+          <h2 style={{fontSize:21,fontWeight:800,color:"#F5F2EE",margin:"4px 0"}}>{"Good morning"+(nm?", "+nm:"")}</h2>
+          <p style={{fontSize:14,color:"#B4AEB8",lineHeight:1.5,marginBottom:12}}>{bed?(hi?"Lagta hai aap itna soye. Sahi hai?":"Looks like you slept about this long. Right?"):(hi?"Kal raat kitna soye?":"How long did you sleep last night?")}</p></div>
+        {bed&&<div style={{background:"radial-gradient(circle at 85% 0%, rgba(140,200,255,0.22), rgba(140,200,255,0) 62%), #211E27",borderRadius:18,padding:"6px 14px 10px",marginBottom:12}}>
+          <p style={{textAlign:"center",fontSize:34,fontWeight:800,color:valid?"#8CC8FF":"#B4AEB8",padding:"8px 0"}}>{valid?fmtDur(hrs):"--"}</p>
+          {row(hi?"Soye":"Bedtime","b",bed)}{row(hi?"Uthe":"Woke up","w",wake)}
+          <p style={{fontSize:11,color:"#8F8894",lineHeight:1.5,marginTop:6}}>{g.src==="tap"?(hi?"Aapke Good night tap se.":"From your Good night tap."):(hi?"Jab aapne raat ko FitStreak band kiya, uske hisaab se. Neeche time badal sakte ho.":"Guessed from when you last closed FitStreak last night. Adjust if needed.")} {hi?"Ye bistar ka time hai, neend ke stages nahi.":"This is time in bed, not sleep stages."}</p>
+        </div>}
+        {!bed&&<div style={{display:"flex",flexWrap:"wrap",gap:8,justifyContent:"center",marginBottom:12}}>{[5,6,7,8,9].map(v=><button key={v} onClick={()=>{logSleep(v,null,null,sleepFeel);dismissSheet("wake")}} style={pill(false)}>{v} h</button>)}</div>}
+        <p style={{fontSize:13,color:"#F5F2EE",fontWeight:600,marginBottom:8}}>{hi?"Kaisa feel ho raha hai?":"How do you feel?"}</p>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8,marginBottom:14}}>{feel.map(([k,e,l])=><button key={k} onClick={()=>setSleepFeel(k)} aria-pressed={sleepFeel===k} style={{minHeight:56,borderRadius:14,background:sleepFeel===k?"#8CC8FF":"#211E27",border:"1px solid rgba(255,255,255,0.1)",color:sleepFeel===k?"#1B0D06":"#F5F2EE",cursor:"pointer",fontFamily:"inherit"}}><div style={{fontSize:20}}>{e}</div><div style={{fontSize:12,fontWeight:600}}>{l}</div></button>)}</div>
+        {bed&&<button disabled={!valid} onClick={()=>{logSleep(hrs,bed,wake,sleepFeel);dismissSheet("wake")}} style={{...primary("#8CC8FF"),opacity:valid?1:.5}}>{hi?"Neend save karo":"Save sleep"}</button>}
+        {!ck.sleep&&<div style={{background:"#211E27",borderRadius:14,padding:12,marginTop:12}}>
+          <p style={{fontSize:13,fontWeight:700,color:"#F5F2EE",marginBottom:4}}>{hi?"Naya: neend aur khane ke check-ins":"New: sleep & meal check-ins"}</p>
+          <p style={{fontSize:12,color:"#B4AEB8",lineHeight:1.5,marginBottom:10}}>{hi?"Raat ko Good night aur subah ek tap. Khane ke time ek chhota sawaal. Din mein max 4 notifications.":"A Good night tap at bedtime, one tap in the morning, and a quick question at meal times. At most 4 notifications a day."}</p>
+          <div style={{display:"flex",gap:8}}><button onClick={()=>{setCheckin("sleep",true);setCheckin("meals",true)}} style={pill(true)}>{hi?"Chalu karo":"Turn on"}</button><button onClick={()=>setCheckin("asked",true)} style={pill(false)}>{hi?"Baad mein":"Later"}</button></div>
+          <p style={{fontSize:11,color:"#8F8894",marginTop:8}}>{hi?"Time Profile mein badlo.":"Change times in Profile \u2192 Reminders."}</p>
+        </div>}
+        <button onClick={()=>dismissSheet("wake")} style={ghost}>{hi?"Abhi nahi":"Not now"}</button>
+      </div>,()=>dismissSheet("wake"));
+    }
+
+    if(sheet.type==="meal"){
+      const m=sheet.meal||"lunch";const ml=(MEALS.find(x=>x[0]===m)||MEALS[1]);
+      const usual=((u.mealHist||{})[m]||[]).slice(0,6);
+      const res=sheetQuery.trim()?searchFoods(sheetQuery,null,6):{main:[],more:[]};
+      const pick=f=>{addFood(f,m,sheetPortion,true);setPop({type:"food",f:{...f,cal:Math.round((Number(f.cal)||0)*sheetPortion),name:(sheetPortion===1?"":portionLabel(sheetPortion)+"\u00D7 ")+f.name}});dismissSheet(m)};
+      const row=(f,i,src)=><button key={src+i} onClick={()=>pick(f)} style={{width:"100%",display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,minHeight:52,padding:"8px 12px",marginBottom:6,borderRadius:14,background:"#211E27",border:"1px solid rgba(255,255,255,0.06)",cursor:"pointer",textAlign:"left",fontFamily:"inherit"}}>
+        <span style={{minWidth:0}}><span style={{display:"block",fontSize:14,fontWeight:600,color:"#F5F2EE",overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}}>{f.name}</span><span style={{fontSize:11,color:"#8F8894"}}>{f.serving||f.region||""}</span></span>
+        <span style={{fontSize:14,fontWeight:700,color:"#FF6B35",flexShrink:0}}>{Math.round((Number(f.cal)||0)*sheetPortion)} kcal</span></button>;
+      return wrap(<div>
+        <h2 style={{fontSize:21,fontWeight:800,color:"#F5F2EE",marginBottom:4}}>{ml[2]} {hi?(ml[1]+" mein kya khaya?"):("What did you have for "+ml[1].toLowerCase()+"?")}</h2>
+        <p style={{fontSize:13,color:"#B4AEB8",marginBottom:12}}>{hi?"Ek tap se log. Portion pehle chuno.":"One tap logs it. Pick the portion first."}</p>
+        <div style={{display:"flex",gap:8,marginBottom:14}}>{[0.5,1,1.5,2].map(q=><button key={q} onClick={()=>setSheetPortion(q)} aria-pressed={sheetPortion===q} style={pill(sheetPortion===q)}>{portionLabel(q)}{"\u00D7"}</button>)}</div>
+        {usual.length>0&&<><p style={{fontSize:12,fontWeight:700,letterSpacing:1,color:"#8F8894",textTransform:"uppercase",marginBottom:8}}>{hi?"Aapka usual":"Your usual"}</p>{usual.map((f,i)=>row(f,i,"u"))}</>}
+        <input value={sheetQuery} onChange={e=>setSheetQuery(e.target.value)} placeholder={hi?"Search: poha, dal, roti...":"Search: poha, dal, roti..."} aria-label="Search food" style={{...IS,fontSize:15,margin:"8px 0 10px"}}/>
+        {res.main.map((f,i)=>row(f,i,"m"))}{res.more.map((f,i)=>row(f,i,"x"))}
+        {sheetQuery.trim()&&!res.main.length&&!res.more.length&&<p style={{fontSize:13,color:"#B4AEB8",padding:"6px 0 10px"}}>{indb?(hi?"Nahi mila. Food tab mein AI se try karo.":"Not found. Try the AI calculator in the Food tab."):(hi?"Aur dishes load ho rahi hain...":"Loading more dishes...")}</p>}
+        <button onClick={()=>{setFoodMeal(m);setTab("food");setSheet(null);setSheetQuery("")}} style={{...primary("#211E27"),color:"#F5F2EE",border:"1px solid rgba(255,255,255,0.12)",marginTop:6}}>{hi?"\u{1F4F7} Photo ya type karke":"\u{1F4F7} Scan or type it instead"}</button>
+        <button onClick={()=>dismissSheet(m)} style={ghost}>{hi?"Abhi skip":"Skip for now"}</button>
+      </div>,()=>dismissSheet(m));
+    }
+    return null;
+  };
+
   // ── POPUP ──
   const Popup=()=>{if(!pop)return null;return <div onClick={()=>setPop(null)} style={{position:"fixed",inset:0,background:"#000000cc",display:"flex",alignItems:"center",justifyContent:"center",zIndex:100,padding:24}}><div onClick={e=>e.stopPropagation()} style={{background:"#16141B",borderRadius:20,padding:28,textAlign:"center",maxWidth:340,width:"100%",border:"1px solid rgba(255,255,255,0.08)"}}>
     {pop.type==="complete"&&<><div style={{fontSize:56}}>{"\u{1F389}"}</div><h2 style={{fontSize:22,fontWeight:900,color:"#F5F2EE",margin:"10px 0 6px"}}>Workout Complete!</h2><p style={{fontSize:13,color:"#B4AEB8",marginBottom:14}}>{pop.w.name} — +{pop.w.xp} XP</p>{!pop.rated?<div style={{marginBottom:14}}><p style={{fontSize:12,color:"#B4AEB8",marginBottom:8}}>How did it feel?</p><div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8}}>{[["easy","\u{1F60C}","Easy"],["ok","\u{1F4AA}","Just right"],["hard","\u{1F975}","Tough"]].map(([k,e,l])=><button key={k} onClick={()=>rateEffort(k)} style={{background:"#211E27",border:"1px solid rgba(255,255,255,0.08)",borderRadius:12,padding:"8px 4px",minHeight:56,color:"#F5F2EE",cursor:"pointer"}}><div style={{fontSize:20}}>{e}</div><div style={{fontSize:11,fontWeight:600,marginTop:2}}>{l}</div></button>)}</div></div>:<p style={{fontSize:12,color:"#7BD88F",marginBottom:14,lineHeight:1.5}}>{pop.rated==="easy"?"Noted! If it keeps feeling easy, your missions will step up.":pop.rated==="hard"?"Well done for finishing! Your next mission will be lighter.":"Perfect. We'll keep this level going."}</p>}<button onClick={()=>setPop(null)} style={{...BP,width:"100%"}}>Continue</button></>}
@@ -2744,7 +3025,7 @@ export default function App(){
     {pop.type==="copied"&&<><div style={{fontSize:44}}>{"\u2705"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Copied!</h2><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>Close</button></>}
     {pop.type==="added"&&<><div style={{fontSize:44}}>{"\u2705"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Added to Routine!</h2><p style={{fontSize:12,color:"#B4AEB8",marginBottom:8}}>{pop.r?.title} saved · +5 XP</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>Close</button></>}
     {pop.type==="already"&&<><div style={{fontSize:44}}>{"\u{1F4CB}"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Already in Routine</h2><p style={{fontSize:12,color:"#B4AEB8"}}>{pop.msg||"This workout is already saved"}</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>OK</button></>}
-    {pop.type==="comments"&&<><div style={{fontSize:44}}>{"\u{1F4AC}"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Comments</h2><div style={{textAlign:"left",maxHeight:200,overflowY:"auto",marginBottom:12}}>{[{n:"Aarav K.",t:"This burned my legs! 🔥",a:"\u{1F3CB}\uFE0F"},{n:"Priya S.",t:"Done 3 times this week, feeling stronger",a:"\u{1F9D8}"},{n:"Rahul M.",t:"Great form tips, thanks!",a:"\u{1F4AA}"},{n:"Sneha R.",t:"Perfect for beginners 💪",a:"\u{1F3C3}"}].map((c,i)=><div key={i} style={{display:"flex",gap:8,padding:"8px 0",borderBottom:"1px solid rgba(255,255,255,0.06)"}}><span style={{fontSize:18}}>{c.a}</span><div style={{flex:1}}><p style={{fontSize:12,fontWeight:700,color:"#F5F2EE"}}>{c.n}</p><p style={{fontSize:11,color:"#B4AEB8"}}>{c.t}</p></div></div>)}</div><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:8}}>Close</button></>}
+    {pop.type==="night"&&<><div style={{fontSize:48}}>{"\u{1F319}"}</div><h2 style={{fontSize:20,fontWeight:800,color:"#F5F2EE",margin:"10px 0 6px"}}>{coachLang==="hi"?"Achhe se so jao":"Sleep well"}</h2><p style={{fontSize:13,color:"#B4AEB8",lineHeight:1.5,marginBottom:14}}>{coachLang==="hi"?"Subah ek tap mein neend confirm karna.":"In the morning, one tap confirms how long you slept."}</p><button onClick={()=>setPop(null)} style={{...BP,width:"100%",background:"#8CC8FF"}}>{coachLang==="hi"?"Good night":"Good night"}</button></>}
     {pop.type==="food"&&<><div style={{fontSize:44}}>{"\u{1F37D}\uFE0F"}</div><h2 style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"8px 0"}}>Food Logged! +5 XP</h2><p style={{fontSize:13,color:"#FF6B35",fontWeight:600}}>{pop.f?.name} — {pop.f?.cal} kcal</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%",marginTop:12}}>Close</button></>}
     {pop.type==="proSuccess"&&<><div style={{fontSize:64}}>{"\u{1F389}"}</div><h2 style={{fontSize:22,fontWeight:900,color:"#F5F2EE",margin:"12px 0 6px"}}>Welcome to Pro!</h2><p style={{fontSize:13,color:"#B4AEB8",marginBottom:8,lineHeight:1.5}}>All AI features unlocked. Build your best body, the smart way!</p>{pop.paymentId&&<p style={{fontSize:10,color:"#666",marginBottom:14}}>Payment ID: {pop.paymentId}</p>}<button onClick={()=>setPop(null)} style={{...BP,width:"100%"}}>Let's Go!</button></>}
     {pop.type==="proError"&&<><div style={{fontSize:48}}>{"\u26A0\uFE0F"}</div><h2 style={{fontSize:18,fontWeight:800,color:"#F5F2EE",margin:"10px 0"}}>{pop.title||"Payment Issue"}</h2><p style={{fontSize:13,color:"#B4AEB8",marginBottom:14,lineHeight:1.5}}>{pop.msg}</p><button onClick={()=>setPop(null)} style={{...BS,width:"100%"}}>OK</button></>}
@@ -2789,7 +3070,7 @@ export default function App(){
       </div>
       <button onClick={dismissUpdate} style={{background:"#1B0D06",border:"none",borderRadius:10,padding:"7px 14px",color:"#FFB84D",fontSize:12,fontWeight:800,cursor:"pointer",flexShrink:0}}>Update</button>
     </div>}
-    {Nav()}{Popup()}
+    {Nav()}{Popup()}{Sheet()}
     {xpa&&<div style={{position:"fixed",top:"40%",left:"50%",transform:"translate(-50%,-50%)",zIndex:200,animation:"xpFloat 2s ease-out forwards",pointerEvents:"none"}}><div style={{fontSize:32,fontWeight:900,color:"#FF6B35",textShadow:"0 0 30px #FF6B3560"}}>+{xpa} XP</div></div>}
   </div>
 }
