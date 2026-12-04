@@ -1184,7 +1184,7 @@ export default function App(){
   // ── APP UPDATE BANNER ──
   // Increment APP_VERSION when you push significant updates. Users will see a banner
   // to refresh the app. They tap "Update" → page reloads → fresh code from Vercel.
-  const APP_VERSION="1.6.0"; // bump this when pushing major updates
+  const APP_VERSION="1.6.1"; // bump this when pushing major updates
   const[showUpdateBanner,setShowUpdateBanner]=useState(false);
   useEffect(()=>{
     try{
@@ -2558,70 +2558,97 @@ export default function App(){
 
   // ── PRO TAB — AI FEATURES HUB ──
   const Pro=()=>{
+    // v1.6.1 Pro AI home: status hero, today's coach, ask-coach, weekly goal, tools. Sub-screens keep a Back button.
+    const SURF={background:"#16141B",border:"1px solid rgba(255,255,255,0.08)"};
+    const locked=!isPro;
+    const open=(feat,view)=>{if(requirePro(feat))setProView(view)};
+    const lbl={fontSize:12,fontWeight:700,letterSpacing:1.4,color:"#8F8894",textTransform:"uppercase"};
+    const ring=(v,t,c,size,label,sub)=>{const R=size/2-7,C=2*Math.PI*R,pc=t>0?Math.min(v/t,1):0;return <div style={{display:"flex",flexDirection:"column",alignItems:"center",gap:6}}>
+      <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} aria-hidden="true"><circle cx={size/2} cy={size/2} r={R} fill="none" stroke="rgba(255,255,255,0.08)" strokeWidth="7"/><circle cx={size/2} cy={size/2} r={R} fill="none" stroke={c} strokeWidth="7" strokeLinecap="round" strokeDasharray={C} strokeDashoffset={C*(1-pc)} transform={`rotate(-90 ${size/2} ${size/2})`}/><text x={size/2} y={size/2+6} textAnchor="middle" fill="#F5F2EE" fontSize="17" fontWeight="800" fontFamily="Outfit,sans-serif">{label}</text></svg>
+      <span style={{fontSize:11,color:"#B4AEB8",textAlign:"center",lineHeight:1.3}}>{sub}</span></div>};
+    const ICON={
+      chat:<path d="M4 5h16v11H8l-4 4z"/>,week:<><path d="M4 19V9"/><path d="M10 19V5"/><path d="M16 19v-7"/><path d="M22 19H2"/></>,day:<><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></>,
+      food:<><path d="M4 11h16a8 8 0 0 1-16 0z"/><path d="M9 7c0-2 2-2 2-4M14 7c0-2 2-2 2-4"/></>,form:<><circle cx="12" cy="5" r="2"/><path d="M12 7v6M8 10l4-2 4 2M9 21l3-8 3 8"/></>,
+      body:<><path d="M6 4v16M18 4v16M6 9h12M6 15h12"/></>,goal:<><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></>,freeze:<><path d="M12 2v20M4 7l16 10M20 7L4 17"/></>,
+    };
+    const tile=(k,title,sub,c,onClick)=><button key={k} onClick={onClick} style={{...SURF,borderRadius:20,padding:14,textAlign:"left",cursor:"pointer",position:"relative",minHeight:118,fontFamily:"inherit"}}>
+      <span style={{width:40,height:40,borderRadius:12,background:`${c}22`,display:"flex",alignItems:"center",justifyContent:"center",marginBottom:10}}><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" style={{fill:"none",stroke:c,strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"}}>{ICON[k]}</svg></span>
+      <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>{title}</p>
+      <p style={{fontSize:12,color:"#B4AEB8",lineHeight:1.4}}>{sub}</p>
+      {locked&&k!=="freeze"&&<span aria-label="Pro" style={{position:"absolute",top:12,right:12,fontSize:10,fontWeight:800,letterSpacing:.5,color:"#FFB84D",background:"rgba(255,184,77,0.12)",padding:"3px 7px",borderRadius:8}}>PRO</span>}
+    </button>;
+    let coach=null;try{const{mission}=pickMission(u,todayTweak());coach=todayCoach(mission)}catch{coach=null}
+    const g=weekGoal();const stepsK=v=>v>=1000?(v/1000).toFixed(v>=10000?0:1)+"k":String(v);
+    const hi=coachLang==="hi";
     return <div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1}}>
-      <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:20}}>
-        <button onClick={()=>{setTab("home");setProView("home")}} style={BB}>{"\u2190"}</button>
-        <h1 style={{fontSize:22,fontWeight:800,color:"#F5F2EE"}}>FitStreak Pro {isPro?"\u{1F451}":"\u{1F512}"}</h1>
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10,marginBottom:16}}>
+        <div style={{display:"flex",alignItems:"center",gap:10}}>
+          <div><p style={{fontSize:13,color:"#B4AEB8"}}>{hi?"Aapka personal coach":"Your personal coach"}</p><h1 style={{fontSize:26,fontWeight:800,color:"#F5F2EE",letterSpacing:-.3}}>Pro AI {"✨"}</h1></div>
+        </div>
+        <span style={{fontSize:11,fontWeight:800,letterSpacing:.8,padding:"6px 10px",borderRadius:12,color:proStatus.tier==="expired"?"#B4AEB8":"#1B0D06",background:proStatus.tier==="paid"?"#7BD88F":proStatus.tier==="trial"?"#8CC8FF":"#211E27",border:"1px solid rgba(255,255,255,0.08)"}}>{proStatus.tier==="paid"?(proStatus.grandfathered?"FOUNDER":"PRO"):proStatus.tier==="trial"?"TRIAL":"FREE"}</span>
       </div>
-      
-      {/* Expired / Never had Pro */}
-      {proStatus.tier==="expired" && <div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.28), rgba(255,107,53,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:18,padding:20,marginBottom:18,position:"relative",overflow:"hidden"}}>
-        
-        <p style={{fontSize:11,color:"#ffffffcc",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5,marginBottom:6}}>Trial Expired</p>
-        <h2 style={{fontSize:22,fontWeight:900,color:"#F5F2EE",marginBottom:6}}>Continue with Pro</h2>
-        <p style={{fontSize:13,color:"#ffffffdd",marginBottom:14}}>Your 7-day trial ended. Subscribe to keep AI features.</p>
-        <button onClick={()=>{setPaywallFeature("Pro Plan");setShowPaywall(true)}} style={{background:"#FF6B35",border:"none",borderRadius:12,padding:"12px 24px",color:"#1B0D06",fontSize:14,fontWeight:800,cursor:"pointer"}}>Subscribe Now {"\u2192"}</button>
-      </div>}
-      
-      {/* Active Trial */}
-      {proStatus.tier==="trial" && <div style={{background:"radial-gradient(circle at 85% 0%, rgba(140,200,255,0.22), rgba(140,200,255,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:18,padding:18,marginBottom:18,textAlign:"center",position:"relative",overflow:"hidden"}}>
-        
-        <p style={{fontSize:11,color:"#ffffffcc",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5}}>{"\u{1F381}"} Free Trial Active</p>
-        <p style={{fontSize:22,fontWeight:800,color:"#F5F2EE",marginTop:4}}>{trialDaysLeft} day{trialDaysLeft!==1?"s":""} remaining</p>
-        <p style={{fontSize:12,color:"#ffffffcc",marginTop:4,marginBottom:12}}>All AI features unlocked. Subscribe before trial ends to keep access.</p>
-        <button onClick={()=>{setPaywallFeature("Pro Plan");setShowPaywall(true)}} style={{background:"#8CC8FF",border:"none",borderRadius:12,padding:"12px 22px",color:"#0B0A0E",fontSize:14,fontWeight:800,cursor:"pointer"}}>{"Subscribe for \u20B9599/yr"}</button>
-      </div>}
-      
-      {/* Paid Subscriber */}
-      {proStatus.tier==="paid" && <div style={{background:"radial-gradient(circle at 85% 0%, rgba(123,216,143,0.22), rgba(123,216,143,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:18,padding:18,marginBottom:18,textAlign:"center"}}>
-        <p style={{fontSize:12,color:"#B4AEB8",fontWeight:600,textTransform:"uppercase",letterSpacing:1.5}}>{"\u{1F451}"} {proStatus.grandfathered?"Founding Member":"Pro Member"}</p>
-        <p style={{fontSize:18,fontWeight:800,color:"#F5F2EE",marginTop:4}}>All features unlocked</p>
-        {proStatus.grandfathered&&<p style={{fontSize:11,color:"#B4AEB8",marginTop:4}}>Lifetime access – thanks for being an early supporter!</p>}
-      </div>}
 
       {proView==="home" && <div>
-        {/* Feature Grid */}
+        {/* Status hero */}
+        {proStatus.tier==="trial"&&<div style={{background:"radial-gradient(circle at 85% 0%, rgba(140,200,255,0.28), rgba(140,200,255,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:24,padding:18,marginBottom:12}}>
+          <div style={{display:"flex",alignItems:"center",gap:14}}>
+            {ring(7-trialDaysLeft,7,"#8CC8FF",76,`${trialDaysLeft}d`,"left")}
+            <div style={{flex:1,minWidth:0}}>
+              <p style={{...lbl,color:"#8CC8FF"}}>{"\u{1F381} Free trial"}</p>
+              <p style={{fontSize:17,fontWeight:800,color:"#F5F2EE",marginTop:4,lineHeight:1.3}}>{hi?"Saare AI features khule hain":"Every AI feature is unlocked"}</p>
+              <p style={{fontSize:12,color:"#B4AEB8",marginTop:4,lineHeight:1.4}}>{hi?"Pasand aaya? Sirf ₹1.64/din mein Pro rakho.":"Enjoying it? Keep Pro for just ₹1.64/day."}</p>
+            </div>
+          </div>
+          <button onClick={()=>{setPaywallFeature("Pro Plan");setShowPaywall(true)}} style={{width:"100%",minHeight:48,marginTop:14,border:"none",borderRadius:14,background:"#8CC8FF",color:"#0B0A0E",fontSize:15,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>{"Keep Pro · ₹599/year"}</button>
+        </div>}
+        {proStatus.tier==="expired"&&<div style={{background:"radial-gradient(circle at 85% 0%, rgba(255,107,53,0.3), rgba(255,107,53,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:24,padding:18,marginBottom:12}}>
+          <p style={{...lbl,color:"#FFB84D"}}>{"\u{1F451} FitStreak Pro"}</p>
+          <p style={{fontSize:19,fontWeight:800,color:"#F5F2EE",marginTop:6,lineHeight:1.3}}>{hi?"Aapka coach jo aapko yaad rakhta hai":"A coach that knows your week and remembers you"}</p>
+          <p style={{fontSize:12,color:"#B4AEB8",marginTop:6,lineHeight:1.5}}>{hi?"Daily coach note, weekly review, AI chat, unlimited food scan.":"Daily coach note, weekly review, AI chat, unlimited food scans."}</p>
+          <button onClick={()=>{setPaywallFeature("Pro Plan");setShowPaywall(true)}} style={{width:"100%",minHeight:48,marginTop:14,border:"none",borderRadius:14,background:"#FF6B35",color:"#1B0D06",fontSize:15,fontWeight:800,cursor:"pointer",fontFamily:"inherit"}}>{"Get Pro · ₹1.64/day"}</button>
+        </div>}
+        {proStatus.tier==="paid"&&<div style={{background:"radial-gradient(circle at 85% 0%, rgba(123,216,143,0.24), rgba(123,216,143,0) 62%), #16141B",border:"1px solid rgba(255,255,255,0.08)",borderRadius:24,padding:16,marginBottom:12,display:"flex",alignItems:"center",gap:12}}>
+          <span style={{fontSize:30}}>{"\u{1F451}"}</span><div><p style={{fontSize:16,fontWeight:800,color:"#F5F2EE"}}>{proStatus.grandfathered?"Founding Member":"Pro Member"}</p><p style={{fontSize:12,color:"#B4AEB8",marginTop:2}}>{proStatus.grandfathered?"Lifetime access – thank you for being early!":"Thank you for supporting FitStreak."}</p></div>
+        </div>}
+
+        {/* Today's coach */}
+        {coach&&<div style={{...SURF,borderRadius:22,padding:16,marginBottom:12}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:8}}><p style={lbl}>{hi?"Aaj ka coach note":"Today's coach note"}</p>{coach.ai&&<span style={{fontSize:10,fontWeight:800,color:"#8CC8FF",background:"rgba(140,200,255,0.12)",padding:"3px 7px",borderRadius:8}}>AI</span>}</div>
+          <p style={{fontSize:17,fontWeight:800,color:"#F5F2EE",lineHeight:1.3}}>{coach.headline}</p>
+          <p style={{fontSize:13,color:"#D9D4DC",lineHeight:1.55,marginTop:6}}>{coach.message}</p>
+          {coach.micro&&<p style={{fontSize:12,color:"#FFB84D",marginTop:8,lineHeight:1.4}}>{"\u{1F4A1} "}{coach.micro}</p>}
+        </div>}
+
+        {/* Ask your coach */}
+        <button onClick={()=>open("AI Coach","chat")} style={{width:"100%",display:"flex",alignItems:"center",gap:12,minHeight:60,padding:"10px 14px",marginBottom:8,borderRadius:18,background:"#211E27",border:"1px solid rgba(255,107,53,0.35)",cursor:"pointer",textAlign:"left",fontFamily:"inherit"}}>
+          <span style={{width:38,height:38,borderRadius:12,background:"#FF6B35",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style={{fill:"none",stroke:"#1B0D06",strokeWidth:2,strokeLinecap:"round",strokeLinejoin:"round"}}>{ICON.chat}</svg></span>
+          <span style={{flex:1,fontSize:15,color:"#B4AEB8"}}>{hi?"Coach se kuch bhi poochho…":"Ask your coach anything…"}</span>
+          {locked&&<span style={{fontSize:10,fontWeight:800,color:"#FFB84D"}}>PRO</span>}
+        </button>
+        <div style={{display:"flex",gap:6,overflowX:"auto",paddingBottom:6,marginBottom:14}}>
+          {(hi?["Aaj ka workout plan","Workout ke baad kya khaun?","Sirf 10 minute hain","Neend kaise sudhaarun?"]:["Plan today's workout","Post-workout Indian food?","I only have 10 minutes","Help me sleep better"]).map(q=><button key={q} onClick={()=>{if(!requirePro("AI Coach"))return;setProView("chat");sendChatMessage(q)}} style={{flexShrink:0,minHeight:36,padding:"0 12px",borderRadius:18,background:"#16141B",border:"1px solid rgba(255,255,255,0.1)",color:"#F5F2EE",fontSize:12,fontWeight:600,cursor:"pointer",whiteSpace:"nowrap",fontFamily:"inherit"}}>{q}</button>)}
+        </div>
+
+        {/* This week */}
+        <div style={{...SURF,borderRadius:22,padding:16,marginBottom:14}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}><p style={lbl}>{hi?"Is hafte ka goal":"This week's goal"}</p><button onClick={()=>open("Weekly Review","weekly")} style={{background:"none",border:"none",color:"#8CC8FF",fontSize:13,fontWeight:700,cursor:"pointer",minHeight:36,fontFamily:"inherit"}}>{hi?"Review →":"Weekly review →"}</button></div>
+          <div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8}}>
+            {ring(g.wk,g.wkT,"#FF6B35",72,`${g.wk}/${g.wkT}`,hi?"workouts":"workouts")}
+            {ring(g.sw,g.swT,"#7BD88F",72,stepsK(g.sw),(hi?"/ ":"of ")+stepsK(g.swT)+" steps")}
+            {ring(g.sd,7,"#FFB84D",72,`${g.sd}/7`,hi?"step-goal din":"step-goal days")}
+          </div>
+        </div>
+
+        {/* Tools */}
+        <p style={{...lbl,marginBottom:10}}>{hi?"AI tools":"AI tools"}</p>
         <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:10,marginBottom:18}}>
-          <button onClick={()=>{if(requirePro("AI Coach"))setProView("chat")}} style={{background:"#16141B",border:"1px solid #667eea30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
-            <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4AC}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>AI Coach</p>
-            <p style={{fontSize:11,color:"#B4AEB8"}}>Knows your week, remembers you</p>
-          </button>
-          <button onClick={()=>{if(requirePro("Daily Report"))setProView("daily")}} style={{background:"#16141B",border:"1px solid #FF6B3530",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
-            <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4CA}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Daily Report</p>
-            <p style={{fontSize:11,color:"#B4AEB8"}}>AI analysis of your day</p>
-          </button>
-          <button onClick={()=>{if(requirePro("Weekly Report"))setProView("weekly")}} style={{background:"#16141B",border:"1px solid #38ef7d30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
-            <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4C8}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Weekly Review</p>
-            <p style={{fontSize:11,color:"#B4AEB8"}}>Wins + your next challenge</p>
-          </button>
-          <button onClick={()=>{if(requirePro("Body Tracking"))setProView("body")}} style={{background:"#16141B",border:"1px solid #f093fb30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
-            <div style={{fontSize:28,marginBottom:8}}>{"\u{1F4AA}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Body Stats</p>
-            <p style={{fontSize:11,color:"#B4AEB8"}}>Heart rate & measurements</p>
-          </button>
-          <button onClick={()=>{if(requirePro("Goal Tracker"))setProView("goal")}} style={{background:"#16141B",border:"1px solid #FFD70030",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
-            <div style={{fontSize:28,marginBottom:8}}>{"\u{1F3AF}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Goal Tracker</p>
-            <p style={{fontSize:11,color:"#B4AEB8"}}>Set & achieve targets</p>
-          </button>
-          <button onClick={()=>alert("You have "+(u.freezeTokens||0)+" streak freeze token"+((u.freezeTokens||0)===1?"":"s")+".\n\nIf you skip a day, a token is used automatically and your streak stays safe.")} style={{background:"#16141B",border:"1px solid #11998e30",borderRadius:14,padding:14,textAlign:"left",cursor:"pointer"}}>
-            <div style={{fontSize:28,marginBottom:8}}>{"\u{1F9CA}"}</div>
-            <p style={{fontSize:14,fontWeight:700,color:"#F5F2EE",marginBottom:2}}>Streak Freeze</p>
-            <p style={{fontSize:11,color:"#B4AEB8"}}>{(u.freezeTokens||0)+" token"+((u.freezeTokens||0)===1?"":"s")+" saved"}</p>
-          </button>
+          {tile("week","Weekly Review",hi?"Jeet + agla challenge":"Wins + your next challenge","#7BD88F",()=>open("Weekly Review","weekly"))}
+          {tile("day","Daily Report",hi?"Aaj ka AI analysis":"AI look at your day","#FF6B35",()=>open("Daily Report","daily"))}
+          {tile("food","AI Food Scan",hi?"Photo se calories":"Calories from a photo","#F5A3C7",()=>{setFoodMode("scan");setTab("food")})}
+          {tile("form","AI Form Check",hi?"Workout ke dauraan":"During any workout","#8CC8FF",()=>alert(hi?"Koi bhi workout shuru karo aur exercise screen par “Snap Peak Form Photo” dabao.":"Start any workout and tap “Snap Peak Form Photo” on the exercise screen."))}
+          {tile("body","Body Stats",hi?"Weight aur naap":"Weight & measurements","#FFB84D",()=>open("Body Tracking","body"))}
+          {tile("goal","Goal Tracker",hi?"Target set karo":"Set & reach a target","#E6E1E8",()=>open("Goal Tracker","goal"))}
+          {tile("freeze","Streak Freeze",(u.freezeTokens||0)+" token"+((u.freezeTokens||0)===1?"":"s")+" saved","#8CC8FF",()=>alert("You have "+(u.freezeTokens||0)+" streak freeze token"+((u.freezeTokens||0)===1?"":"s")+".\n\nIf you skip a day, a token is used automatically and your streak stays safe."))}
         </div>
       </div>}
 
@@ -3038,7 +3065,7 @@ export default function App(){
     challenges:<><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M9 20h6"/></>,
     stats:<><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></>,
   };
-  const Nav=()=>{if(["wo","ft","food","activity","pro"].includes(tab))return null;return <nav aria-label="Main" className="nav-safe" style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:430,background:"rgba(11,10,14,0.94)",backdropFilter:"blur(16px)",WebkitBackdropFilter:"blur(16px)",borderTop:"1px solid rgba(255,255,255,0.08)",display:"grid",gridTemplateColumns:"repeat(5, minmax(0, 1fr))",padding:"8px 8px 10px",zIndex:50}}>{[{id:"home",l:"Home"},{id:"explore",l:"Explore"},{id:"pro",l:"Pro AI"},{id:"challenges",l:"Compete"},{id:"stats",l:"Profile"}].map(t=><button key={t.id} onClick={()=>setTab(t.id)} aria-current={tab===t.id?"page":undefined} style={{background:"none",border:"none",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:4,minHeight:48,color:tab===t.id?"#FF6B35":"#8F8894"}}><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" style={{fill:"none",stroke:"currentColor",strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"}}>{NAV_ICONS[t.id]}</svg><span style={{fontSize:11,fontWeight:600}}>{t.l}</span></button>)}</nav>};
+  const Nav=()=>{if(["wo","ft","food","activity"].includes(tab)||(tab==="pro"&&proView==="chat"))return null;return <nav aria-label="Main" className="nav-safe" style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:430,background:"rgba(11,10,14,0.94)",backdropFilter:"blur(16px)",WebkitBackdropFilter:"blur(16px)",borderTop:"1px solid rgba(255,255,255,0.08)",display:"grid",gridTemplateColumns:"repeat(5, minmax(0, 1fr))",padding:"8px 8px 10px",zIndex:50}}>{[{id:"home",l:"Home"},{id:"explore",l:"Explore"},{id:"pro",l:"Pro AI"},{id:"challenges",l:"Compete"},{id:"stats",l:"Profile"}].map(t=><button key={t.id} onClick={()=>setTab(t.id)} aria-current={tab===t.id?"page":undefined} style={{background:"none",border:"none",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:4,minHeight:48,color:tab===t.id?"#FF6B35":"#8F8894"}}><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" style={{fill:"none",stroke:"currentColor",strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"}}>{NAV_ICONS[t.id]}</svg><span style={{fontSize:11,fontWeight:600}}>{t.l}</span></button>)}</nav>};
 
   // Swipe-right gesture for back navigation
   const handleTouchStart=(e)=>{const t=e.touches[0];touchStartRef.current={x:t.clientX,y:t.clientY,time:Date.now()}};
