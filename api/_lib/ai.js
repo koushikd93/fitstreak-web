@@ -5,7 +5,8 @@
 //
 // Order (change with env AI_ORDER, e.g. "zai,gateway,openai"). Free first:
 //   1. zai     — Z.ai free GLM Flash models (ZAI_API_KEY). Free, does not train on API data, 1 request at a time.
-//                If Z.ai rejects a request (HTTP 400) we retry with the next model/option set in its list.
+//                Text: glm-4.7-flash (thinking off); vision: glm-4.6v-flash. On a 400 or empty reply we retry
+//                with the next model/option set in its list (glm-4.5-flash with room for its reasoning).
 //   2. gateway — Vercel AI Gateway ($5 free credits per 30 days, but Vercel only serves them once a payment card
 //                is on the account). Works with no key on Vercel (OIDC) or with AI_GATEWAY_API_KEY. We ask the
 //                Gateway to use only providers that do not train on prompts (disallowPromptTraining).
@@ -32,17 +33,19 @@ const PROVIDERS = {
   zai: {
     url: 'https://api.z.ai/api/paas/v4/chat/completions',
     token: () => process.env.ZAI_API_KEY || '',
-    model: (vision) => (vision ? process.env.ZAI_VISION_MODEL || 'glm-4.6v-flash' : process.env.ZAI_MODEL || 'glm-4.5-flash'),
+    model: (vision) => (vision ? process.env.ZAI_VISION_MODEL || 'glm-4.6v-flash' : process.env.ZAI_MODEL || 'glm-4.7-flash'),
     extra: () => ({ thinking: { type: 'disabled' } }),
-    // Tried in order when Z.ai answers 400 (bad request). All of these models are free on Z.ai.
+    // Tried in order when Z.ai answers 400 or an empty reply. All of these models are free on Z.ai.
+    // The `thinking` switch only exists on GLM-4.6 and newer (on GLM-4.5 it is "Invalid API parameter", code 1210).
+    // A thinking model writes its reasoning first, so the no-switch fallback gets extra tokens for that.
     variants: (vision) => {
       const off = { thinking: { type: 'disabled' } };
       const list = vision
-        ? [[process.env.ZAI_VISION_MODEL || 'glm-4.6v-flash', off], ['glm-4.6v-flash', {}]]
-        : [[process.env.ZAI_MODEL || 'glm-4.5-flash', off], ['glm-4.5-flash', {}], ['glm-4.7-flash', off], ['glm-4.7-flash', {}]];
+        ? [[process.env.ZAI_VISION_MODEL || 'glm-4.6v-flash', off, 0], ['glm-4.6v-flash', {}, 1500]]
+        : [[process.env.ZAI_MODEL || 'glm-4.7-flash', off, 0], ['glm-4.5-flash', {}, 1500]];
       const seen = new Set();
       return list.filter(([m, x]) => { const k = m + JSON.stringify(x); if (seen.has(k)) return false; seen.add(k); return true; })
-        .map(([model, extra]) => ({ model, extra }));
+        .map(([model, extra, extraTokens]) => ({ model, extra, extraTokens }));
     },
     cooldown429: 5_000, // free tier allows 1 request at a time; a 429 is usually just a busy moment
   },
@@ -116,8 +119,8 @@ export async function aiChat(req, opts) {
     variants = variants.slice(start).concat(variants.slice(0, start));
 
     for (let vi = 0; vi < variants.length; vi++) {
-      const { model, extra } = variants[vi];
-      const body = { model, messages, max_tokens: model.includes('4.7') ? maxTokens * 3 : maxTokens, temperature, ...extra };
+      const { model, extra, extraTokens = 0 } = variants[vi];
+      const body = { model, messages, max_tokens: maxTokens + extraTokens, temperature, ...extra };
       const ctrl = new AbortController();
       const timer = setTimeout(() => ctrl.abort(), timeoutMs);
       let outcome = 'next-provider';
@@ -146,7 +149,7 @@ export async function aiChat(req, opts) {
         } else {
           const d = await r.json();
           const text = contentToText(d && d.choices && d.choices[0] && d.choices[0].message && d.choices[0].message.content).trim();
-          if (!text) tried.push(name + ':empty');
+          if (!text) { tried.push(name + ':empty'); if (vi < variants.length - 1) outcome = 'next-variant'; }
           else {
             let data = null;
             if (json) data = extractJson(text);
