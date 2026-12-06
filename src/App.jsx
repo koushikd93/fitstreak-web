@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { buildPlan, reminderMinutes, formatTime, checkinTimes, hmToMin } from "./smartNotify.js";
+import { dayData, effortOf, effortLabel, sleepScoreFor, sleepLabel, energyFor, energyLabel, energyColor, effortTarget, energyTweak, scoreHistory, sleepCoach, JOURNAL_TAGS, AUTO_TAGS, autoTagsFor, journalImpact, trainingStatus, walkingSteps } from "./scores.js";
 
 const FOOD_DB = [
   { name: "Idli (2 pieces)", cal: 130, protein: 4, carbs: 26, fat: 1, category: "breakfast", region: "South India" },
@@ -677,7 +678,7 @@ const sleepStats=(u)=>{
   let spread=null;if(beds.length>=3){const mu=beds.reduce((a,b)=>a+b,0)/beds.length;spread=Math.sqrt(beds.reduce((a,b)=>a+(b-mu)**2,0)/beds.length)}
   return{avg,debt,spread,nights:log.length,goal};
 };
-const DU={name:"",goal:"",level:"",duration:15,gender:"",sport:"cricket",xp:0,streak:0,longestStreak:0,freezeTokens:1,lastActiveDate:null,lastOpenedDate:null,workoutsCompleted:0,totalMinutes:0,badges:["early_bird"],fitnessAge:0,realAge:0,joinedChallenges:[],shares:0,completedWorkoutIds:[],foodLog:[],foodLogTotal:0,steps:0,stepsGoal:10000,runKm:0,sleepHours:0,sleepGoal:8,sleepLog:[],activityLog:[],dayStats:[],effortLog:[],coachMemory:[],coachPrefs:{time:"auto",lang:"en",morning:true},checkins:{sleep:false,meals:false,wake:"07:00",bed:"23:00",asked:false,dismissed:{},ignored:{sleep:0,meal:0}},mealHist:{},mealTimes:{},sleepCheck:null,lastHidden:null,kcalGoal:0,onboarded:false};
+const DU={name:"",goal:"",level:"",duration:15,gender:"",sport:"cricket",xp:0,streak:0,longestStreak:0,freezeTokens:1,lastActiveDate:null,lastOpenedDate:null,workoutsCompleted:0,totalMinutes:0,badges:["early_bird"],fitnessAge:0,realAge:0,joinedChallenges:[],shares:0,completedWorkoutIds:[],foodLog:[],foodLogTotal:0,steps:0,stepsGoal:10000,runKm:0,sleepHours:0,sleepGoal:8,sleepLog:[],activityLog:[],dayStats:[],effortLog:[],coachMemory:[],coachPrefs:{time:"auto",lang:"en",morning:true},checkins:{sleep:false,meals:false,wake:"07:00",bed:"23:00",asked:false,dismissed:{},ignored:{sleep:0,meal:0}},mealHist:{},mealTimes:{},sleepCheck:null,lastHidden:null,kcalGoal:0,water:0,waterGoal:8,journal:[],stepFilter:true,onboarded:false};
 
 export default function App(){
   const[u,setU]=useState(DU);
@@ -815,10 +816,10 @@ export default function App(){
     // This prevents resets on every refresh
     if(lod&&lod!==td){
       // v1.5.0: keep the last 14 days of totals so the coach can see the week
-      try{const pd={d:dayKey(s.lastOpenedDate),s:s.steps||0,sl:s.sleepHours||0,r:s.runKm||0,k:s.foodLogTotal||0};s.dayStats=[...(s.dayStats||[]).filter(x=>x&&x.d!==pd.d),pd].slice(-14)}catch{}
+      try{const pd={d:dayKey(s.lastOpenedDate),s:s.steps||0,sl:s.sleepHours||0,r:s.runKm||0,k:s.foodLogTotal||0,wt:s.water||0};s.dayStats=[...(s.dayStats||[]).filter(x=>x&&x.d!==pd.d),pd].slice(-35)}catch{} // v1.7.0: 35 days (training status) + water
       // v1.6.0: was yesterday's check-in answered? 3 ignored in a row → that check-in only every other day
       try{const c=s.checkins||{};if(c.sleep||c.meals){const ig={...(c.ignored||{})};if(c.sleep)ig.sleep=(s.sleepHours||0)>0?0:(ig.sleep||0)+1;if(c.meals)ig.meal=(s.foodLog||[]).length?0:(ig.meal||0)+1;s.checkins={...c,ignored:ig}}}catch{}
-      s.foodLog=[];s.foodLogTotal=0;s.steps=0;s.stepsManual=0;s.runKm=0;s.sleepHours=0;
+      s.foodLog=[];s.foodLogTotal=0;s.steps=0;s.stepsManual=0;s.runKm=0;s.sleepHours=0;s.water=0;
     }
     
     // Always update lastOpenedDate to today so next refresh won't reset
@@ -850,7 +851,10 @@ export default function App(){
   };
   const removeFood=id=>setU(x=>{const nl=(x.foodLog||[]).filter(f=>f.id!==id);return{...x,foodLog:nl,foodLogTotal:nl.reduce((a,f)=>a+(Number(f.cal)||0),0)}});
   // v1.6.0 sleep check-in: hours + bedtime/wake (when known) + how the user feels
-  const logSleep=(h,bed,wake,feel)=>{const v=Math.round(Number(h)*10)/10;if(!(v>0))return;const e={type:"sleep",value:v,date:new Date().toISOString(),bed:bed?new Date(bed).toISOString():null,wake:wake?new Date(wake).toISOString():null,feel:feel||null};setU(x=>({...x,sleepHours:v,sleepLog:[e,...(x.sleepLog||[])].slice(0,14),activityLog:[e,...(x.activityLog||[])],sleepCheck:null}));axp(10)};
+  // v1.7.0: also keeps a habit-journal line for the night (tags the user ticked + what FitStreak knows: workout / step goal yesterday)
+  const logSleep=(h,bed,wake,feel,tags,asked)=>{const v=Math.round(Number(h)*10)/10;if(!(v>0))return;const e={type:"sleep",value:v,date:new Date().toISOString(),bed:bed?new Date(bed).toISOString():null,wake:wake?new Date(wake).toISOString():null,feel:feel||null};const today=dayKey(new Date());
+    setU(x=>{const jr=x.journal||[];const old=jr.find(j=>j&&j.d===today);const j={d:today,sl:v,f:feel||(old&&old.f)||null,t:Array.isArray(tags)&&asked?tags:(old&&old.t)||[],q:!!asked||!!(old&&old.q),a:autoTagsFor(x,today)};
+      return{...x,sleepHours:v,sleepLog:[e,...(x.sleepLog||[])].slice(0,14),activityLog:[e,...(x.activityLog||[])],sleepCheck:null,journal:[j,...jr.filter(z=>z&&z.d!==today)].slice(0,90)}});axp(10)};
 
   const logAct=(type,val)=>{const v=Number(val);const e={type,value:v,date:new Date().toISOString()};setU(x=>{const nl=[e,...(x.activityLog||[])];if(type==="walk")return{...x,steps:(x.steps||0)+v,stepsManual:(x.stepsManual||0)+v,activityLog:nl};if(type==="run")return{...x,runKm:Math.round(((x.runKm||0)+v)*100)/100,activityLog:nl};if(type==="sleep")return{...x,sleepHours:v,sleepLog:[e,...(x.sleepLog||[]).slice(0,6)],activityLog:nl};return x});axp(type==="sleep"?10:15)};
 
@@ -943,7 +947,7 @@ export default function App(){
 
   // ── NATIVE TRACKING (Android app 1.2.0+): Health Connect steps + locked-screen GPS runs ──
   // Old app versions don't set these flags, so the web counter/GPS above keeps working there.
-  const[hc,setHc]=useState({available:false,granted:false,steps:0,needsUpdate:false,checked:false,sources:0,updatedAt:0});
+  const[hc,setHc]=useState({available:false,granted:false,steps:0,needsUpdate:false,checked:false,sources:0,updatedAt:0,recs:false,walk:null,ignored:0,bouts:[]});
   const[hcBusy,setHcBusy]=useState(false);
   const refreshHC=()=>{setHcBusy(true);nativeSend({type:"hcReadSteps"});setTimeout(()=>setHcBusy(false),8000)};
   const[runStarting,setRunStarting]=useState(false);
@@ -960,10 +964,12 @@ export default function App(){
       if(!d||!d.type)return;
       if(d.type==="hcResult"){
         const steps=Math.max(0,Math.round(Number(d.steps)||0));
+        // v1.7.0: native 1.2.3+ also sends today's step records → keep only real walking (small moves around a room are ignored)
+        const wf=Array.isArray(d.recs)?walkingSteps(d.recs):null;
         setHcBusy(false);
-        setHc({available:!!d.available,granted:!!d.granted,steps,needsUpdate:!!d.needsUpdate,checked:true,sources:Number(d.sources)||0,updatedAt:Date.now()});
-        // Today's total = phone steps + steps added by hand. It can go down when the phone corrects itself.
-        if(d.granted&&d.ok!==false)setU(x=>{if(!x.onboarded)return x;const t=steps+(x.stepsManual||0);return t!==(x.steps||0)?{...x,steps:t}:x});
+        setHc({available:!!d.available,granted:!!d.granted,steps,needsUpdate:!!d.needsUpdate,checked:true,sources:Number(d.sources)||0,updatedAt:Date.now(),recs:!!wf,walk:wf?wf.steps:null,ignored:wf?wf.ignored:0,bouts:wf?wf.bouts.slice(-60):[]});
+        // Today's total = phone steps (walking only when the filter is on) + steps added by hand. It can go down when the phone corrects itself.
+        if(d.granted&&d.ok!==false)setU(x=>{if(!x.onboarded)return x;const t=(wf&&x.stepFilter!==false?wf.steps:steps)+(x.stepsManual||0);return t!==(x.steps||0)?{...x,steps:t}:x});
       }
       if(d.type==="runUpdate"){
         setRunStarting(false);
@@ -1184,7 +1190,7 @@ export default function App(){
   // ── APP UPDATE BANNER ──
   // Increment APP_VERSION when you push significant updates. Users will see a banner
   // to refresh the app. They tap "Update" → page reloads → fresh code from Vercel.
-  const APP_VERSION="1.6.1"; // bump this when pushing major updates
+  const APP_VERSION="1.7.0"; // bump this when pushing major updates
   const[showUpdateBanner,setShowUpdateBanner]=useState(false);
   useEffect(()=>{
     try{
@@ -1527,6 +1533,9 @@ export default function App(){
   const[memOpen,setMemOpen]=useState(false);
   const coachTriedRef=useRef("");
   const coachLang=(u.coachPrefs&&u.coachPrefs.lang)==="hi"?"hi":"en";
+  // v1.7.0: today's Energy can make the mission lighter (low) or longer (charged). The Pro coach's own pick wins.
+  const todayEnergy=()=>{try{return energyFor(u,dayKey(new Date()))}catch{return null}};
+  const missionTweak=()=>{const t=todayTweak();if(t)return t;const e=todayEnergy();return e&&!e.est?energyTweak(e.score):null};
   const isDoneToday=()=>!!u.lastActiveDate&&new Date(u.lastActiveDate).toDateString()===new Date().toDateString();
   const todayTweak=()=>u.coachNote&&u.coachNote.date===dayKey(new Date())&&u.coachNote.source==="ai"?u.coachNote.tweak:null;
   // Weekly challenge progress (counts only this challenge's week)
@@ -1543,7 +1552,7 @@ export default function App(){
   };
   // What the AI coach sees: numbers only, no name, no photos
   const buildSnapshot=()=>{
-    const days=buildDays(u);const now=new Date();const{mission}=pickMission(u,todayTweak());
+    const days=buildDays(u);const now=new Date();const{mission}=pickMission(u,missionTweak());
     const a=Number(u.realAge)||0;const ageBand=!a?"unknown":a<25?"18-24":a<35?"25-34":a<45?"35-44":"45+";
     const byWeek={};(u.activityLog||[]).forEach(x=>{if(x&&x.type==="workout"&&x.date){const k=weekStartKey(x.date);byWeek[k]=(byWeek[k]||0)+1}});
     const cp=challengeProgress();
@@ -1626,6 +1635,18 @@ export default function App(){
   const[sheetQuery,setSheetQuery]=useState("");
   const[sleepAdj,setSleepAdj]=useState({b:0,w:0});
   const[sleepFeel,setSleepFeel]=useState(null);
+  // ── SCORES + JOURNAL + WATER + STEP FILTER (v1.7.0) ── all local maths in src/scores.js, nothing new leaves the phone
+  const[insight,setInsight]=useState("energy"); // which score the Insights screen shows: energy | sleep | effort
+  const[jTags,setJTags]=useState([]);           // habit-journal chips ticked in the Good morning sheet
+  const[sleepPick,setSleepPick]=useState(0);     // hours picked in the Good morning sheet when there is no bedtime guess
+  const[stepDetail,setStepDetail]=useState(false);
+  const toggleJTag=k=>setJTags(t=>t.includes(k)?t.filter(x=>x!==k):[...t,k]);
+  const addWater=d=>setU(x=>({...x,water:Math.max(0,Math.min(30,(x.water||0)+d))}));
+  const setWaterGoal=g=>setU(x=>({...x,waterGoal:g}));
+  const setJournalToday=tags=>{const today=dayKey(new Date());setU(x=>{const jr=x.journal||[];const old=jr.find(j=>j&&j.d===today);const j={d:today,sl:(old&&old.sl)||x.sleepHours||0,f:(old&&old.f)||null,t:tags,q:true,a:autoTagsFor(x,today)};return{...x,journal:[j,...jr.filter(z=>z&&z.d!==today)].slice(0,90)}})};
+  const openInsight=k=>{setInsight(k);setTab("insight");try{window.scrollTo(0,0)}catch{}};
+  // Walking-only steps need the step records that native app 1.2.3+ sends; older apps keep the phone total
+  const setStepFilter=on=>setU(x=>{if(!hc.granted||!hc.recs)return{...x,stepFilter:on};const use=on&&typeof hc.walk==="number"?hc.walk:(hc.steps||0);return{...x,stepFilter:on,steps:use+(x.stepsManual||0)}});
   const[foodMode,setFoodMode]=useState("search");
   const[foodMeal,setFoodMeal]=useState(()=>mealOf(new Date()));
   const[foodPortion,setFoodPortion]=useState(1);
@@ -1654,13 +1675,13 @@ export default function App(){
     return{main:a.slice(0,limit||30),more:b.slice(0,limit||30),moreCount:b.length};
   };
   const goodNight=()=>{setU(x=>({...x,sleepCheck:{start:new Date().toISOString()},checkins:{...(x.checkins||{}),asked:true}}));setSheet(null);setPop({type:"night"})};
-  const openSleepSheet=()=>{setSleepAdj({b:0,w:0});setSleepFeel(null);setSheet({type:"wake",manual:true})};
+  const openSleepSheet=()=>{setSleepAdj({b:0,w:0});setSleepFeel(null);setJTags([]);setSleepPick(0);setSheet({type:"wake",manual:true})};
   const openMealSheet=m=>{setSheetPortion(1);setSheetQuery("");setSheet({type:"meal",meal:m,manual:true})};
   // Which check-in sheet (if any) fits right now. Shown at most once per day each; never during a workout.
   const pickSheet=()=>{
     if(scr!=="app"||!u.onboarded||sheet||pop||showPaywall||["wo","ft"].includes(tab))return;
     const now=new Date();const h=now.getHours()*60+now.getMinutes();const ck=u.checkins||{};const today=dayKey(now);const seen=k=>(ck.dismissed||{})[k]===today;
-    if(h>=240&&h<720&&!((u.sleepHours||0)>0)&&!seen("wake")&&(ck.sleep||(!ck.asked&&sleepGuess(u,now).bed))){setSleepAdj({b:0,w:0});setSleepFeel(null);setSheet({type:"wake"});return}
+    if(h>=240&&h<720&&!((u.sleepHours||0)>0)&&!seen("wake")&&(ck.sleep||(!ck.asked&&sleepGuess(u,now).bed))){setSleepAdj({b:0,w:0});setSleepFeel(null);setJTags([]);setSleepPick(0);setSheet({type:"wake"});return}
     const ct=checkinTimes({checkins:ck,mealTimes:u.mealTimes});
     if(ck.sleep){const bm=ct.bed<240?ct.bed+1440:ct.bed;const hm=h<240?h+1440:h;if(hm>=bm-45&&hm<=bm+120&&!bedTappedTonight()&&!seen("bed")){setSheet({type:"bed"});return}}
     if(ck.meals){
@@ -1859,7 +1880,7 @@ export default function App(){
     const ringLabel="This week: "+DN.map((d,i)=>d+(doneDays[i]?" done":i===wd?" is today":i<wd?" missed":" ahead")).join(", ");
     // Today's mission: one workout at the user's level, changes daily
     // v1.5.0: adapts to how recent workouts felt and to the Pro coach's tweak for today
-    const{mission,adj:madj}=pickMission(u,todayTweak());
+    const{mission,adj:madj}=pickMission(u,missionTweak());
     const coach=todayCoach(mission);
     const cp=challengeProgress();
     // Level from XP (500 XP per level)
@@ -1877,6 +1898,18 @@ export default function App(){
       {v:sleep.toFixed(1)+" h",l:"sleep",p:sleep/8,c:"#8CC8FF",go:()=>{setAt("sleep");setTab("activity")}},
       {v:Math.round(tc).toLocaleString()+" kcal",l:"eaten",p:tc/2000,c:"#F5A3C7",go:()=>setTab("food")},
     ];
+    // v1.7.0: today's three scores (phone-only, see src/scores.js)
+    const tk=dayKey(new Date());const en=todayEnergy();const ssc=sleepScoreFor(u,tk);const efNow=effortOf(dayData(u,tk),u.stepsGoal);const efT=effortTarget(en&&!en.est?en.score:null);
+    const eTw=!todayTweak()&&(madj==="rest"||madj==="more");
+    const sRing=(val,color,center,label,sub,k,aria)=><button key={k} onClick={()=>openInsight(k)} aria-label={aria} style={{...SURF,borderRadius:20,padding:"12px 4px 10px",display:"flex",flexDirection:"column",alignItems:"center",gap:5,cursor:"pointer",color:"#F5F2EE",minWidth:0}}>
+      <div style={{position:"relative",width:76,height:76}}>
+        <svg viewBox="0 0 76 76" width="76" height="76" aria-hidden="true"><circle cx="38" cy="38" r="32" style={{fill:"none",stroke:"rgba(255,255,255,0.08)",strokeWidth:7}}/>{val!==null&&<circle cx="38" cy="38" r="32" transform="rotate(-90 38 38)" style={{fill:"none",stroke:color,strokeWidth:7,strokeLinecap:"round",strokeDasharray:`${Math.max(0.01,Math.min(val/100,1))*201} 201`,transition:"stroke-dasharray .6s ease"}}/>}</svg>
+        <div style={{position:"absolute",inset:0,display:"flex",alignItems:"center",justifyContent:"center",fontSize:22,fontWeight:800,letterSpacing:-0.5,color:val===null?"#8F8894":"#F5F2EE"}}>{center}</div>
+      </div>
+      <span style={{fontSize:11,fontWeight:700,letterSpacing:1.2,color:"#B4AEB8"}}>{label}</span>
+      <span style={{fontSize:11,fontWeight:600,color:val===null?"#8F8894":color,textAlign:"center",lineHeight:"14px",padding:"0 2px"}}>{sub}</span>
+    </button>;
+    const wg=u.waterGoal||8;const wn=u.water||0;
     const msg=doneToday?"Today is lit. See you tomorrow.":u.streak>0?`Finish today's workout to keep your ${u.streak}-day streak`:"Finish one workout to light a new streak";
     const SURF={background:"#16141B",border:"1px solid rgba(255,255,255,0.08)"};
 
@@ -1922,6 +1955,17 @@ export default function App(){
       </div>
       <p style={{textAlign:"center",fontSize:14,lineHeight:"20px",color:"#B4AEB8",margin:"8px 0 14px"}}>{msg}</p>
 
+      {/* Today's scores (v1.7.0): Energy · Sleep · Effort — tap for details */}
+      <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",marginBottom:8}}>
+        <span style={{fontSize:11,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8"}}>{"TODAY'S SCORES"}</span>
+        <button onClick={()=>openInsight("energy")} style={{background:"none",border:"none",color:"#8CC8FF",fontSize:12,fontWeight:700,cursor:"pointer",minHeight:32,padding:"0 4px"}}>{"Details ›"}</button>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8,marginBottom:12}}>
+        {sRing(en?en.score:null,en?energyColor(en.score):"#7BD88F",en?(en.est?"~":"")+en.score:"--","ENERGY",en?energyLabel(en.score):"Log sleep","energy",en?`Energy ${en.score} of 100, ${energyLabel(en.score)}`:"Energy: log last night's sleep to see it")}
+        {sRing(ssc?ssc.score:null,"#8CC8FF",ssc?String(ssc.score):"--","SLEEP",ssc?sleepLabel(ssc.score):"Not logged","sleep",ssc?`Sleep score ${ssc.score} of 100, ${sleepLabel(ssc.score)}`:"Sleep score: not logged yet")}
+        {sRing(efNow,"#FF6B35",String(efNow),"EFFORT",effortLabel(efNow)+" · aim "+efT,"effort",`Effort ${efNow} of 100, aim for about ${efT} today`)}
+      </div>
+
       {/* Today's mission */}
       {mission&&<div id="fs-mission" style={{...SURF,borderRadius:24,padding:18,display:"flex",flexDirection:"column",gap:14,marginBottom:12}}>
         <div style={{display:"flex",flexDirection:"column",gap:4}}>
@@ -1930,7 +1974,7 @@ export default function App(){
             <span style={{fontSize:12,fontWeight:700,color:"#FFB84D"}}>+{mission.xp} XP</span>
           </div>
           <h2 style={{fontSize:22,lineHeight:"28px",fontWeight:700,color:"#F5F2EE"}}>{mission.name}</h2>
-          {madj&&<span style={{alignSelf:"flex-start",fontSize:11,fontWeight:600,color:madj==="up"||madj==="more"?"#7BD88F":"#8CC8FF",background:madj==="up"||madj==="more"?"rgba(123,216,143,0.12)":"rgba(140,200,255,0.12)",borderRadius:10,padding:"3px 8px"}}>{madj==="up"?"Stepped up for you \u{1F4AA}":madj==="more"?"Coach's pick: a longer session":madj==="rest"?"Coach's pick: lighter today \u{1F33F}":"Lighter today, adjusted for you \u{1F33F}"}</span>}
+          {madj&&<span style={{alignSelf:"flex-start",fontSize:11,fontWeight:600,color:madj==="up"||madj==="more"?"#7BD88F":"#8CC8FF",background:madj==="up"||madj==="more"?"rgba(123,216,143,0.12)":"rgba(140,200,255,0.12)",borderRadius:10,padding:"3px 8px"}}>{madj==="up"?"Stepped up for you \u{1F4AA}":eTw&&madj==="more"?"You're charged: a longer session \u{1F4AA}":eTw&&madj==="rest"?"Energy is low: lighter today \u{1F33F}":madj==="more"?"Coach's pick: a longer session":madj==="rest"?"Coach's pick: lighter today \u{1F33F}":"Lighter today, adjusted for you \u{1F33F}"}</span>}
           <p style={{fontSize:13,lineHeight:"18px",color:"#B4AEB8"}}>{mission.duration} min · {mission.exercises.length} exercises · no equipment</p>
         </div>
         <button onClick={()=>{setWa(mission);setEi(0);setTab("wo")}} style={{height:52,borderRadius:16,background:"#FF6B35",border:"none",color:"#1B0D06",display:"flex",alignItems:"center",justifyContent:"center",gap:8,fontSize:16,fontWeight:700,cursor:"pointer"}}>
@@ -1978,6 +2022,17 @@ export default function App(){
             <span style={{fontSize:11,lineHeight:"14px",color:"#B4AEB8"}}>{x.l}</span>
           </span>
         </button>)}
+      </div>
+
+      {/* Water (v1.7.0) */}
+      <div style={{...SURF,borderRadius:18,padding:"12px 14px",marginBottom:12,display:"flex",alignItems:"center",gap:12}}>
+        {ring(wn/wg,"#5EC8E5")}
+        <div style={{flex:1,minWidth:0}}>
+          <p style={{fontSize:17,lineHeight:"20px",fontWeight:700,color:"#F5F2EE"}}>{wn} <span style={{fontSize:13,fontWeight:600,color:"#B4AEB8"}}>of {wg} glasses</span></p>
+          <button onClick={()=>setWaterGoal(wg>=12?6:wg+2)} aria-label={`Water goal ${wg} glasses. Tap to change`} style={{background:"none",border:"none",padding:0,fontSize:11,lineHeight:"16px",color:wn>=wg?"#5EC8E5":"#B4AEB8",cursor:"pointer",textAlign:"left",fontFamily:"inherit"}}>{wn>=wg?"Water goal done \u{1F4A7}":"Water \u00B7 1 glass = 250 ml \u00B7 goal "+wg}</button>
+        </div>
+        <button onClick={()=>addWater(-1)} disabled={!wn} aria-label="Remove one glass" style={{width:40,height:40,borderRadius:20,border:"1px solid rgba(255,255,255,0.12)",background:"#211E27",color:wn?"#F5F2EE":"#5A5560",fontSize:18,cursor:wn?"pointer":"default",flexShrink:0}}>{"\u2212"}</button>
+        <button onClick={()=>addWater(1)} aria-label="Add one glass of water" style={{minHeight:40,padding:"0 14px",borderRadius:20,border:"none",background:"#5EC8E5",color:"#06232B",fontSize:13,fontWeight:800,cursor:"pointer",flexShrink:0}}>{"+ Glass"}</button>
       </div>
 
       {/* Streak freeze */}
@@ -2419,6 +2474,16 @@ export default function App(){
           <p style={{fontSize:15,fontWeight:700,color:"#F5F2EE",display:"flex",alignItems:"center"}}>{dot("#7BD88F",false)}Phone step counting is on</p>
           <p style={{fontSize:13,lineHeight:"19px",color:"#B4AEB8",marginTop:6}}>Your phone counts every step all day, even when FitStreak is closed or the screen is locked. Phone total today: {(hc.steps||0).toLocaleString()} steps{(u.stepsManual||0)>0?` + ${(u.stepsManual||0).toLocaleString()} added by you`:""}.</p>
           {hc.sources>1&&<p style={{fontSize:12,lineHeight:"18px",color:"#8F8894",marginTop:6}}>{hc.sources} apps on your phone record steps. FitStreak uses the one with the most steps, so nothing is counted twice.</p>}
+          {hc.recs&&(()=>{const on=u.stepFilter!==false;return <div style={{background:"#211E27",borderRadius:14,padding:12,marginTop:10}}>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}}>
+              <span style={{fontSize:14,fontWeight:700,color:"#F5F2EE"}}>Ignore small movements</span>
+              <button role="switch" aria-checked={on} aria-label="Ignore small movements" onClick={()=>setStepFilter(!on)} style={{width:52,height:30,borderRadius:15,border:"none",background:on?"#7BD88F":"#3A3542",position:"relative",cursor:"pointer",flexShrink:0}}><span style={{position:"absolute",top:3,left:on?25:3,width:24,height:24,borderRadius:12,background:"#F5F2EE",transition:"left .2s"}}/></button>
+            </div>
+            <p style={{fontSize:12,lineHeight:"18px",color:"#B4AEB8",marginTop:6}}>{on?`Counting walking only: ${(hc.walk||0).toLocaleString()} steps. ${(hc.ignored||0).toLocaleString()} steps from moving around the room (short or very slow bursts) are left out.`:"Counting every step your phone recorded, including small moves around the room."}</p>
+            {(hc.bouts||[]).length>0&&<button onClick={()=>setStepDetail(x=>!x)} style={{background:"none",border:"none",color:"#8CC8FF",fontSize:12,fontWeight:700,cursor:"pointer",padding:"8px 0 0",fontFamily:"inherit"}}>{stepDetail?"Hide step details":"Show step details"}</button>}
+            {stepDetail&&<div style={{marginTop:6,maxHeight:220,overflowY:"auto"}}>{[...(hc.bouts||[])].reverse().map((b,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"5px 0",borderTop:i?"1px solid rgba(255,255,255,0.05)":"none",color:b.ok?"#F5F2EE":"#8F8894"}}>
+              <span>{clockOf(new Date(b.s))+" \u2013 "+clockOf(new Date(b.e))}</span><span>{b.c.toLocaleString()} {b.ok?"walking":"ignored"}</span></div>)}</div>}
+          </div>})()}
           <p role="status" aria-live="polite" style={{fontSize:12,color:"#8F8894",marginTop:6}}>{hcBusy?"Checking your phone...":hc.updatedAt?`Updated ${new Date(hc.updatedAt).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"})} · refreshes every minute`:"Refreshes every minute"}</p>
           <div style={{display:"flex",gap:8,marginTop:12}}>
             <button onClick={refreshHC} disabled={hcBusy} style={{...ghost,minHeight:44,opacity:hcBusy?0.6:1}}>{hcBusy?"Refreshing...":"Refresh now"}</button>
@@ -2516,6 +2581,12 @@ export default function App(){
         {ss.nights>0&&<div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8,marginBottom:12}}>
           {[[fmtDur(ss.avg),"7-night average"],[ss.debt>0?ss.debt.toFixed(1)+" h":"0 h","Catch-up needed"],[ss.spread===null?"--":ss.spread<=30?"Steady":ss.spread<=60?"Fairly steady":"Varies","Bedtime rhythm"]].map(([v,l],k)=><div key={k} style={{...SURF,borderRadius:16,padding:"12px 8px",textAlign:"center"}}><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{v}</p><p style={{fontSize:11,color:"#B4AEB8",marginTop:2}}>{l}</p></div>)}
         </div>}
+        {(()=>{const sc=sleepCoach(u);return <button onClick={()=>openInsight("sleep")} style={{...SURF,width:"100%",textAlign:"left",borderRadius:20,padding:16,marginBottom:12,cursor:"pointer",fontFamily:"inherit",background:"radial-gradient(circle at 90% 0%, rgba(140,200,255,0.16), rgba(140,200,255,0) 60%), #16141B"}}>
+          <p style={{fontSize:11,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8"}}>{"\u{1F319} SLEEP COACH \u00B7 TONIGHT"}</p>
+          <p style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"6px 0 2px"}}>Bed between {sc.from} and {sc.to}</p>
+          <p style={{fontSize:13,lineHeight:"19px",color:"#B4AEB8"}}>{fmtDur(sc.need)} of sleep to wake around {sc.wakeLabel}.</p>
+          <p style={{fontSize:12,fontWeight:700,color:"#8CC8FF",marginTop:8}}>{"Sleep score & what affects your sleep \u203A"}</p>
+        </button>})()}
         {nights.length>0&&<div style={{...SURF,borderRadius:20,padding:16,marginBottom:12}}>
           <p style={{fontSize:14,fontWeight:600,color:"#F5F2EE",marginBottom:10}}>Your nights</p>
           <div style={{display:"flex",justifyContent:"space-between",fontSize:10,color:"#8F8894",marginLeft:40,marginBottom:4}}><span>8 PM</span><span>12 AM</span><span>4 AM</span><span>8 AM</span><span>11 AM</span></div>
@@ -2577,7 +2648,7 @@ export default function App(){
       <p style={{fontSize:12,color:"#B4AEB8",lineHeight:1.4}}>{sub}</p>
       {locked&&k!=="freeze"&&<span aria-label="Pro" style={{position:"absolute",top:12,right:12,fontSize:10,fontWeight:800,letterSpacing:.5,color:"#FFB84D",background:"rgba(255,184,77,0.12)",padding:"3px 7px",borderRadius:8}}>PRO</span>}
     </button>;
-    let coach=null;try{const{mission}=pickMission(u,todayTweak());coach=todayCoach(mission)}catch{coach=null}
+    let coach=null;try{const{mission}=pickMission(u,missionTweak());coach=todayCoach(mission)}catch{coach=null}
     const g=weekGoal();const stepsK=v=>v>=1000?(v/1000).toFixed(v>=10000?0:1)+"k":String(v);
     const hi=coachLang==="hi";
     return <div className="screen-wrap" style={{padding:"0 16px",position:"relative",zIndex:1}}>
@@ -2971,6 +3042,131 @@ export default function App(){
   </div>};
 
   // ── CHECK-IN SHEET (v1.6.0) ── bottom sheet for Good morning / Good night / meal questions
+  // ── INSIGHTS (v1.7.0): Energy · Sleep · Effort details, sleep coach, habit journal, training status ──
+  const Insight=()=>{
+    const SURF={background:"#16141B",border:"1px solid rgba(255,255,255,0.08)"};
+    const now=new Date();const tk=dayKey(now);const hi=coachLang==="hi";
+    const en=todayEnergy();const ss=sleepScoreFor(u,tk);const dd=dayData(u,tk);const ef=effortOf(dd,u.stepsGoal);const efT=effortTarget(en&&!en.est?en.score:null);
+    const hist=scoreHistory(u,7);const K=insight;
+    const enC=en?energyColor(en.score):"#7BD88F";
+    const TABS=[["energy","Energy",enC],["sleep","Sleep","#8CC8FF"],["effort","Effort","#FF6B35"]];
+    const lbl={fontSize:11,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8",textTransform:"uppercase"};
+    const card={...SURF,borderRadius:20,padding:16,marginBottom:12};
+    const h2={fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:8};
+    const p13={fontSize:13,lineHeight:"19px",color:"#B4AEB8"};
+    const btn=(bg,fg)=>({width:"100%",minHeight:48,border:"none",borderRadius:16,background:bg,color:fg||"#1B0D06",fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:"inherit",marginTop:12});
+    const bigRing=(val,color,center,label,sub)=><div style={{display:"flex",flexDirection:"column",alignItems:"center",padding:"6px 0 4px"}}>
+      <div style={{position:"relative",width:150,height:150}}>
+        <svg viewBox="0 0 150 150" width="150" height="150" aria-hidden="true"><circle cx="75" cy="75" r="64" style={{fill:"none",stroke:"rgba(255,255,255,0.08)",strokeWidth:12}}/>{val!==null&&<circle cx="75" cy="75" r="64" transform="rotate(-90 75 75)" style={{fill:"none",stroke:color,strokeWidth:12,strokeLinecap:"round",strokeDasharray:`${Math.max(0.01,Math.min(val/100,1))*402} 402`,transition:"stroke-dasharray .6s ease"}}/>}</svg>
+        <div style={{position:"absolute",inset:0,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center"}}>
+          <span style={{fontSize:44,lineHeight:"46px",fontWeight:800,letterSpacing:-1.5,color:val===null?"#8F8894":"#F5F2EE"}}>{center}</span>
+          <span style={{fontSize:11,color:"#B4AEB8"}}>of 100</span>
+        </div>
+      </div>
+      <p style={{fontSize:18,fontWeight:800,color:val===null?"#B4AEB8":color,marginTop:8}}>{label}</p>
+      {sub&&<p style={{...p13,textAlign:"center",marginTop:2}}>{sub}</p>}
+    </div>;
+    const bars=(key,colorOf,max)=><div style={{display:"flex",gap:6,alignItems:"flex-end",height:112}}>{hist.map((h,i)=>{const v=h[key];const hh=v===null||v===undefined?6:Math.max(6,Math.min(v/max,1)*78);const c=v===null||v===undefined?"rgba(255,255,255,0.06)":colorOf(v);return <div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"flex-end",gap:4,height:"100%"}}>
+      <span style={{fontSize:10,color:"#B4AEB8"}}>{v===null||v===undefined?"":v}</span>
+      <div style={{width:"100%",maxWidth:26,height:hh,borderRadius:7,background:c,opacity:i===6||v===null?1:0.75}}/>
+      <span style={{fontSize:10,fontWeight:i===6?700:500,color:i===6?"#F5F2EE":"#8F8894"}}>{i===6?"Today":h.wd}</span></div>})}</div>;
+    const why=(items)=>items.map((w,i)=><div key={i} style={{display:"flex",alignItems:"flex-start",gap:10,padding:"8px 0",borderTop:i?"1px solid rgba(255,255,255,0.06)":"none"}}>
+      <span aria-hidden="true" style={{width:20,height:20,borderRadius:10,flexShrink:0,marginTop:1,display:"flex",alignItems:"center",justifyContent:"center",fontSize:11,fontWeight:800,background:w.g?"rgba(123,216,143,0.16)":"rgba(255,184,77,0.16)",color:w.g?"#7BD88F":"#FFB84D"}}>{w.g?"✓":"!"}</span>
+      <span style={{fontSize:13,lineHeight:"19px",color:"#F5F2EE"}}>{w.t}</span></div>);
+    const logBtn=<button onClick={openSleepSheet} style={btn("#8CC8FF")}>{"☀️ Log last night's sleep"}</button>;
+    const{mission}=pickMission(u,missionTweak());
+
+    let body=null;
+    if(K==="energy"){
+      const plan=!en?null:en.score>=75?"Great day for your full workout or a longer session.":en.score>=55?"A normal workout plus a walk fits well today.":en.score>=35?"Keep it light today: a short workout, some stretching or an easy walk.":"Rest and recharge: a 10-minute stretch, water and an early night.";
+      body=<>
+        <div style={card}>
+          {bigRing(en?en.score:null,enC,en?(en.est?"~":"")+en.score:"--",en?energyLabel(en.score):"Not enough data yet",en?(en.est?"Estimate from your recent nights":"Your readiness for today"):"Energy needs at least one night of sleep")}
+          {(!en||en.est||!ss)&&logBtn}
+        </div>
+        {en&&<div style={card}><p style={h2}>{"What's behind it"}</p>{why(en.why)}</div>}
+        {en&&<div style={card}>
+          <p style={lbl}>{"Today's plan"}</p>
+          <p style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"6px 0 4px"}}>Aim for an effort of about {efT}</p>
+          <p style={p13}>{plan} You're at {ef} now.</p>
+          {mission&&!isDoneToday()&&<button onClick={()=>{setWa(mission);setEi(0);setTab("wo")}} style={btn("#FF6B35")}>{"Start "+mission.name+" · "+mission.duration+" min"}</button>}
+        </div>}
+        <div style={card}><p style={h2}>Last 7 days</p>{bars("energy",v=>energyColor(v),100)}</div>
+        <p style={{fontSize:11,lineHeight:"16px",color:"#8F8894",margin:"0 4px 16px"}}>Energy is worked out on your phone from your sleep check-ins, how you felt, sleep to catch up and yesterday's steps and workouts. No watch needed. It's a guide, not a medical measurement.</p>
+      </>;
+    }
+    if(K==="sleep"){
+      const sc=sleepCoach(u,now);const ji=journalImpact(u);
+      const jt=((u.journal||[]).find(j=>j&&j.d===tk)||{});const tags=jt.q?(jt.t||[]):[];
+      const tagLabel=k=>{const a=JOURNAL_TAGS.find(t=>t[0]===k)||AUTO_TAGS.find(t=>t[0]===k);return a?(hi?a[2]:a[1]):k};
+      body=<>
+        <div style={card}>
+          {bigRing(ss?ss.score:null,"#8CC8FF",ss?String(ss.score):"--",ss?sleepLabel(ss.score):"Not logged yet today",ss?fmtDur(ss.hours)+" · goal "+ss.goal+" h":"Log last night to see your score")}
+          {ss&&<div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8,marginTop:12}}>
+            {[[ss.dur+"/60","Duration"],[ss.rhythm+"/20","Bedtime rhythm"],[(ss.feel?({fresh:20,ok:14,tired:7}[ss.feel]):14)+"/20",ss.feel?"How you felt":"Feeling (not set)"]].map(([v,l],i)=><div key={i} style={{background:"#211E27",borderRadius:14,padding:"10px 6px",textAlign:"center"}}><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{v}</p><p style={{fontSize:11,color:"#B4AEB8",marginTop:2}}>{l}</p></div>)}
+          </div>}
+          {!ss&&logBtn}
+        </div>
+        <div style={{...card,background:"radial-gradient(circle at 90% 0%, rgba(140,200,255,0.16), rgba(140,200,255,0) 60%), #16141B"}}>
+          <p style={lbl}>{"\u{1F319} Sleep coach · tonight"}</p>
+          <p style={{fontSize:16,fontWeight:700,color:"#F5F2EE",margin:"6px 0 2px"}}>Aim for {fmtDur(sc.need)} of sleep</p>
+          <p style={{fontSize:14,color:"#8CC8FF",fontWeight:700,marginBottom:8}}>Bed between {sc.from} and {sc.to}</p>
+          <p style={p13}>To wake up around {sc.wakeLabel}{sc.wakeSrc==="set"?" (your wake-up time)":sc.wakeSrc==="log"?" (your usual wake-up)":""}. {sc.tip}</p>
+          {sc.wakeSrc==="default"&&<button onClick={()=>setTab("stats")} style={{background:"none",border:"none",color:"#8CC8FF",fontSize:12,fontWeight:700,cursor:"pointer",padding:"8px 0 0",fontFamily:"inherit"}}>{"Set your wake-up time in Profile → Reminders ›"}</button>}
+        </div>
+        <div style={card}>
+          <p style={h2}>What affects your sleep</p>
+          {ji.items.length>0?ji.items.slice(0,5).map((it,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,padding:"10px 0",borderTop:i?"1px solid rgba(255,255,255,0.06)":"none"}}>
+            <span style={{minWidth:0}}><span style={{display:"block",fontSize:14,fontWeight:600,color:"#F5F2EE"}}>{hi?it.labelHi:it.label}</span><span style={{fontSize:11,color:"#8F8894"}}>{it.withN} nights vs {it.withoutN} without{it.feelDiff!==null&&Math.abs(it.feelDiff)>=0.3?(it.feelDiff>0?" · woke fresher":" · woke more tired"):""}</span></span>
+            <span style={{fontSize:15,fontWeight:800,color:it.diff>0?"#7BD88F":"#FFB84D",flexShrink:0}}>{(it.diff>0?"+":"−")+Math.abs(it.diff)+" min"}</span></div>)
+          :<p style={p13}>{ji.needMore>0?`Tick what happened yesterday in the Good morning check-in for ${ji.needMore} more morning${ji.needMore===1?"":"s"}. FitStreak will then show which habits help your sleep and which cut it short.`:"No clear pattern yet. Keep ticking your days; patterns show up after a couple of weeks."}</p>}
+          <p style={{...lbl,marginTop:14,marginBottom:8}}>Yesterday {tags.length?"· saved":""}</p>
+          <div style={{display:"flex",flexWrap:"wrap",gap:8}}>{JOURNAL_TAGS.map(([k,l,lh,e])=>{const on=tags.includes(k);return <button key={k} onClick={()=>setJournalToday(on?tags.filter(x=>x!==k):[...tags,k])} aria-pressed={on} style={{minHeight:38,padding:"0 12px",borderRadius:19,background:on?"#8CC8FF":"#211E27",border:"1px solid "+(on?"#8CC8FF":"rgba(255,255,255,0.1)"),color:on?"#1B0D06":"#F5F2EE",fontSize:12,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>{e} {hi?lh:l}</button>})}</div>
+          {(jt.a||[]).length>0&&<p style={{fontSize:11,color:"#8F8894",marginTop:8}}>Added by FitStreak: {(jt.a||[]).map(tagLabel).join(", ")}</p>}
+          <p style={{fontSize:11,lineHeight:"16px",color:"#8F8894",marginTop:10}}>Patterns compare your own nights. They show what goes together, not proof of cause.</p>
+        </div>
+        <div style={card}><p style={h2}>Sleep score, last 7 days</p>{bars("sleep",()=>"#8CC8FF",100)}</div>
+        <button onClick={()=>{setAt("sleep");setTab("activity")}} style={{...btn("#211E27","#F5F2EE"),border:"1px solid rgba(255,255,255,0.12)",marginTop:0,marginBottom:16}}>{"Open sleep log ›"}</button>
+      </>;
+    }
+    if(K==="effort"){
+      const ts=trainingStatus(u,now);const wmax=Math.max(1,...ts.weeks.map(w=>w.total));const G=u.stepsGoal||10000;
+      body=<>
+        <div style={card}>
+          {bigRing(ef,"#FF6B35",String(ef),effortLabel(ef),`Aim for about ${efT} today${en&&!en.est?" (from your Energy)":""}`)}
+          <div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8,marginTop:12}}>
+            {[[(dd.steps||0).toLocaleString(),"steps of "+(G/1000)+"k"],[(dd.mins||0)+" min","workout"],[(dd.run||0).toFixed(1)+" km","run"]].map(([v,l],i)=><div key={i} style={{background:"#211E27",borderRadius:14,padding:"10px 6px",textAlign:"center"}}><p style={{fontSize:16,fontWeight:700,color:"#F5F2EE"}}>{v}</p><p style={{fontSize:11,color:"#B4AEB8",marginTop:2}}>{l}</p></div>)}
+          </div>
+        </div>
+        <div style={card}>
+          <p style={lbl}>Training status</p>
+          <p style={{fontSize:20,fontWeight:800,color:ts.color,margin:"6px 0 4px"}}>{ts.label}</p>
+          <p style={p13}>{ts.text}</p>
+          <div style={{display:"flex",gap:10,alignItems:"flex-end",height:96,marginTop:14}}>{ts.weeks.map((w,i)=><div key={i} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"flex-end",gap:4,height:"100%"}}>
+            <span style={{fontSize:10,color:"#B4AEB8"}}>{w.total}</span>
+            <div style={{width:"100%",maxWidth:40,height:Math.max(6,w.total/wmax*60),borderRadius:8,background:i===3?ts.color:"rgba(255,255,255,0.16)"}}/>
+            <span style={{fontSize:10,color:i===3?"#F5F2EE":"#8F8894",fontWeight:i===3?700:500}}>{w.label}</span></div>)}</div>
+          <p style={{fontSize:11,color:"#8F8894",marginTop:8}}>Weekly total of your daily Effort (past 7 days vs your usual week).</p>
+        </div>
+        <div style={card}><p style={h2}>Effort, last 7 days</p>{bars("effort",()=>"#FF6B35",100)}</div>
+        <p style={{fontSize:11,lineHeight:"16px",color:"#8F8894",margin:"0 4px 16px"}}>Effort adds up your steps, workout minutes (more when it felt hard) and runs. 25 is a light day, 55 a strong one.</p>
+      </>;
+    }
+
+    return <div className="screen-wrap" style={{padding:"0 20px",position:"relative",zIndex:1}}>
+      <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,minHeight:48}}>
+        <button onClick={()=>setTab("home")} aria-label="Back to home" style={{...SURF,width:44,height:44,borderRadius:22,display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}}>
+          <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style={{fill:"none",stroke:"#F5F2EE",strokeWidth:2,strokeLinecap:"round",strokeLinejoin:"round"}}><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <h1 style={{fontSize:22,fontWeight:700,color:"#F5F2EE"}}>{"Today's scores"}</h1>
+      </div>
+      <div role="tablist" style={{...SURF,display:"flex",gap:4,padding:4,borderRadius:18,marginBottom:14}}>
+        {TABS.map(([id,l,c])=><button key={id} role="tab" aria-selected={K===id} onClick={()=>setInsight(id)} style={{flex:1,minHeight:44,border:"none",borderRadius:14,background:K===id?c:"transparent",color:K===id?"#1B0D06":"#B4AEB8",fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>{l}</button>)}
+      </div>
+      {body}
+    </div>;
+  };
+
   const Sheet=()=>{
     if(!sheet)return null;
     const hi=coachLang==="hi";const nm=String(u.name||"").trim().split(/\s+/)[0]||"";
@@ -3008,10 +3204,15 @@ export default function App(){
           {row(hi?"Soye":"Bedtime","b",bed)}{row(hi?"Uthe":"Woke up","w",wake)}
           <p style={{fontSize:11,color:"#8F8894",lineHeight:1.5,marginTop:6}}>{g.src==="tap"?(hi?"Aapke Good night tap se.":"From your Good night tap."):(hi?"Jab aapne raat ko FitStreak band kiya, uske hisaab se. Neeche time badal sakte ho.":"Guessed from when you last closed FitStreak last night. Adjust if needed.")} {hi?"Ye bistar ka time hai, neend ke stages nahi.":"This is time in bed, not sleep stages."}</p>
         </div>}
-        {!bed&&<div style={{display:"flex",flexWrap:"wrap",gap:8,justifyContent:"center",marginBottom:12}}>{[5,6,7,8,9].map(v=><button key={v} onClick={()=>{logSleep(v,null,null,sleepFeel);dismissSheet("wake")}} style={pill(false)}>{v} h</button>)}</div>}
+        {!bed&&<div style={{display:"flex",flexWrap:"wrap",gap:8,justifyContent:"center",marginBottom:12}}>{[5,6,7,8,9].map(v=><button key={v} onClick={()=>setSleepPick(v)} aria-pressed={sleepPick===v} style={pill(sleepPick===v,"#8CC8FF")}>{v} h</button>)}</div>}
         <p style={{fontSize:13,color:"#F5F2EE",fontWeight:600,marginBottom:8}}>{hi?"Kaisa feel ho raha hai?":"How do you feel?"}</p>
         <div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8,marginBottom:14}}>{feel.map(([k,e,l])=><button key={k} onClick={()=>setSleepFeel(k)} aria-pressed={sleepFeel===k} style={{minHeight:56,borderRadius:14,background:sleepFeel===k?"#8CC8FF":"#211E27",border:"1px solid rgba(255,255,255,0.1)",color:sleepFeel===k?"#1B0D06":"#F5F2EE",cursor:"pointer",fontFamily:"inherit"}}><div style={{fontSize:20}}>{e}</div><div style={{fontSize:12,fontWeight:600}}>{l}</div></button>)}</div>
-        {bed&&<button disabled={!valid} onClick={()=>{logSleep(hrs,bed,wake,sleepFeel);dismissSheet("wake")}} style={{...primary("#8CC8FF"),opacity:valid?1:.5}}>{hi?"Neend save karo":"Save sleep"}</button>}
+        {/* v1.7.0 habit journal: what happened yesterday (optional) */}
+        <p style={{fontSize:13,color:"#F5F2EE",fontWeight:600,marginBottom:8}}>{hi?"Kal kya hua? (jo hua, tap karo)":"Yesterday (tap any that happened)"}</p>
+        <div style={{display:"flex",flexWrap:"wrap",gap:8,marginBottom:6}}>{JOURNAL_TAGS.map(([k,l,lh,e])=><button key={k} onClick={()=>toggleJTag(k)} aria-pressed={jTags.includes(k)} style={{...pill(jTags.includes(k),"#8CC8FF"),minHeight:38,padding:"0 12px",fontSize:12}}>{e} {hi?lh:l}</button>)}</div>
+        <p style={{fontSize:11,color:"#8F8894",lineHeight:1.5,marginBottom:14}}>{hi?"Isse FitStreak dikhayega kaunsi aadat aapki neend ko behtar banati hai.":"FitStreak uses this to show which habits help your sleep."}</p>
+        {bed&&<button disabled={!valid} onClick={()=>{logSleep(hrs,bed,wake,sleepFeel,jTags,true);dismissSheet("wake")}} style={{...primary("#8CC8FF"),opacity:valid?1:.5}}>{hi?"Neend save karo":"Save sleep"}</button>}
+        {!bed&&<button disabled={!sleepPick} onClick={()=>{logSleep(sleepPick,null,null,sleepFeel,jTags,true);dismissSheet("wake")}} style={{...primary("#8CC8FF"),opacity:sleepPick?1:.5}}>{sleepPick?(hi?sleepPick+" ghante save karo":"Save "+sleepPick+" h of sleep"):(hi?"Upar ghante chuno":"Pick your hours above")}</button>}
         {!ck.sleep&&<div style={{background:"#211E27",borderRadius:14,padding:12,marginTop:12}}>
           <p style={{fontSize:13,fontWeight:700,color:"#F5F2EE",marginBottom:4}}>{hi?"Naya: neend aur khane ke check-ins":"New: sleep & meal check-ins"}</p>
           <p style={{fontSize:12,color:"#B4AEB8",lineHeight:1.5,marginBottom:10}}>{hi?"Raat ko Good night aur subah ek tap. Khane ke time ek chhota sawaal. Din mein max 4 notifications.":"A Good night tap at bedtime, one tap in the morning, and a quick question at meal times. At most 4 notifications a day."}</p>
@@ -3065,7 +3266,7 @@ export default function App(){
     challenges:<><path d="M8 4h8v5a4 4 0 0 1-8 0z"/><path d="M8 6H5a3 3 0 0 0 3 4M16 6h3a3 3 0 0 1-3 4M12 13v4M9 20h6"/></>,
     stats:<><circle cx="12" cy="8" r="3.5"/><path d="M5 20a7 7 0 0 1 14 0"/></>,
   };
-  const Nav=()=>{if(["wo","ft","food","activity"].includes(tab)||(tab==="pro"&&proView==="chat"))return null;return <nav aria-label="Main" className="nav-safe" style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:430,background:"rgba(11,10,14,0.94)",backdropFilter:"blur(16px)",WebkitBackdropFilter:"blur(16px)",borderTop:"1px solid rgba(255,255,255,0.08)",display:"grid",gridTemplateColumns:"repeat(5, minmax(0, 1fr))",padding:"8px 8px 10px",zIndex:50}}>{[{id:"home",l:"Home"},{id:"explore",l:"Explore"},{id:"pro",l:"Pro AI"},{id:"challenges",l:"Compete"},{id:"stats",l:"Profile"}].map(t=><button key={t.id} onClick={()=>setTab(t.id)} aria-current={tab===t.id?"page":undefined} style={{background:"none",border:"none",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:4,minHeight:48,color:tab===t.id?"#FF6B35":"#8F8894"}}><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" style={{fill:"none",stroke:"currentColor",strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"}}>{NAV_ICONS[t.id]}</svg><span style={{fontSize:11,fontWeight:600}}>{t.l}</span></button>)}</nav>};
+  const Nav=()=>{if(["wo","ft","food","activity","insight"].includes(tab)||(tab==="pro"&&proView==="chat"))return null;return <nav aria-label="Main" className="nav-safe" style={{position:"fixed",bottom:0,left:"50%",transform:"translateX(-50%)",width:"100%",maxWidth:430,background:"rgba(11,10,14,0.94)",backdropFilter:"blur(16px)",WebkitBackdropFilter:"blur(16px)",borderTop:"1px solid rgba(255,255,255,0.08)",display:"grid",gridTemplateColumns:"repeat(5, minmax(0, 1fr))",padding:"8px 8px 10px",zIndex:50}}>{[{id:"home",l:"Home"},{id:"explore",l:"Explore"},{id:"pro",l:"Pro AI"},{id:"challenges",l:"Compete"},{id:"stats",l:"Profile"}].map(t=><button key={t.id} onClick={()=>setTab(t.id)} aria-current={tab===t.id?"page":undefined} style={{background:"none",border:"none",cursor:"pointer",display:"flex",flexDirection:"column",alignItems:"center",justifyContent:"center",gap:4,minHeight:48,color:tab===t.id?"#FF6B35":"#8F8894"}}><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" style={{fill:"none",stroke:"currentColor",strokeWidth:1.8,strokeLinecap:"round",strokeLinejoin:"round"}}>{NAV_ICONS[t.id]}</svg><span style={{fontSize:11,fontWeight:600}}>{t.l}</span></button>)}</nav>};
 
   // Swipe-right gesture for back navigation
   const handleTouchStart=(e)=>{const t=e.touches[0];touchStartRef.current={x:t.clientX,y:t.clientY,time:Date.now()}};
@@ -3087,7 +3288,7 @@ export default function App(){
 
   return <div style={AS} onTouchStart={handleTouchStart} onTouchEnd={handleTouchEnd}><style>{`@import url('https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800;900&display=swap');*{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent;font-family:'Outfit',sans-serif}html,body{background:#0B0A0E;overflow-x:hidden;min-height:100vh;min-height:100dvh}input:focus{outline:none}button:active{transform:scale(.97);transition:transform .1s}button{font-family:inherit}@keyframes xpFloat{0%{opacity:1;transform:translate(-50%,-50%) scale(1)}100%{opacity:0;transform:translate(-50%,-120%) scale(1.3)}}@keyframes slideIn{from{opacity:0;transform:translateX(-10px)}to{opacity:1;transform:translateX(0)}}@keyframes spin{to{transform:rotate(360deg)}}@keyframes scanLine{0%{top:15%;opacity:0}50%{opacity:1}100%{top:85%;opacity:0}}@keyframes fadeIn{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:translateY(0)}}@keyframes flick{0%,100%{transform:scale(1) rotate(-2deg)}50%{transform:scale(1.05,1.1) rotate(2deg)}}@keyframes ember{0%,100%{opacity:.3}50%{opacity:1}}@media (prefers-reduced-motion: reduce){.fs-anim{animation:none!important}}@keyframes pulse{0%,100%{opacity:1}50%{opacity:.6}}.screen-wrap{padding-top:calc(8px + env(safe-area-inset-top))!important;padding-bottom:calc(100px + env(safe-area-inset-bottom))!important}.nav-safe{padding-bottom:calc(10px + env(safe-area-inset-bottom))!important}::-webkit-scrollbar{display:none}`}</style>
     <div style={G1}/><div style={G2}/>
-    {tab==="home"&&Home()}{tab==="explore"&&Explore()}{tab==="challenges"&&Challenges()}{tab==="stats"&&Stats()}{tab==="wo"&&Workout()}{tab==="ft"&&FTest()}{tab==="food"&&Food()}{tab==="activity"&&Activity()}{tab==="pro"&&Pro()}
+    {tab==="home"&&Home()}{tab==="explore"&&Explore()}{tab==="challenges"&&Challenges()}{tab==="stats"&&Stats()}{tab==="wo"&&Workout()}{tab==="ft"&&FTest()}{tab==="food"&&Food()}{tab==="activity"&&Activity()}{tab==="pro"&&Pro()}{tab==="insight"&&Insight()}
     {Paywall()}
     {showUpdateBanner&&<div style={{position:"fixed",top:`calc(env(safe-area-inset-top) + 8px)`,left:"50%",transform:"translateX(-50%)",width:"95%",maxWidth:410,background:"#FF6B35",borderRadius:14,padding:"12px 14px",zIndex:80,boxShadow:"0 8px 24px rgba(255,107,53,.35)",animation:"slideIn .4s ease-out",display:"flex",alignItems:"center",gap:10}}>
       <div style={{fontSize:24}}>{"\u{1F389}"}</div>
