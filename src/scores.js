@@ -11,13 +11,13 @@ const FEEL_PTS = { fresh: 20, ok: 14, tired: 7 };
 // ── One day's numbers, from today's live values or the saved daily totals ──
 export const dayData = (u, k, now) => {
   const today = dk(now || new Date());
-  const st = k === today ? { s: u.steps || 0, r: u.runKm || 0, sl: u.sleepHours || 0, wt: u.water || 0 } : ((u.dayStats || []).find(x => x && x.d === k) || null);
+  const st = k === today ? { s: u.steps || 0, r: u.runKm || 0, sl: u.sleepHours || 0, wt: u.water || 0, k: u.foodLogTotal || 0 } : ((u.dayStats || []).find(x => x && x.d === k) || null);
   const ws = (u.activityLog || []).filter(a => a && a.type === "workout" && a.date && dk(a.date) === k);
   const ef = (u.effortLog || []).filter(x => x && x.d && dk(x.d) === k).map(x => x.e);
   const sleepE = (u.sleepLog || []).find(s => s && s.date && Number(s.value) > 0 && dk(s.date) === k) || null;
   return {
     k, known: !!st || ws.length > 0,
-    steps: st ? (st.s || 0) : 0, run: st ? (st.r || 0) : 0, water: st ? (st.wt || 0) : 0,
+    steps: st ? (st.s || 0) : 0, run: st ? (st.r || 0) : 0, water: st ? (st.wt || 0) : 0, kcal: st ? (st.k || 0) : 0,
     sleep: sleepE ? Number(sleepE.value) : (st ? (st.sl || 0) : 0), sleepE,
     mins: ws.reduce((a, b) => a + Number(b.value || 0), 0), workouts: ws.length,
     hard: ef.includes("hard"), easy: ef.length > 0 && ef.every(e => e === "easy"),
@@ -112,7 +112,10 @@ export const scoreHistory = (u, n, now) => {
   for (let i = n - 1; i >= 0; i--) {
     const k = daysAgo(N, i); const d = dayData(u, k, N);
     const ss = sleepScoreFor(u, k); const en = energyFor(u, k, N);
-    out.push({ k, wd: ["S", "M", "T", "W", "T", "F", "S"][new Date(k + "T12:00:00").getDay()], effort: d.known || i === 0 ? effortOf(d, u.stepsGoal) : null, sleep: ss ? ss.score : null, energy: en && !en.est ? en.score : null, water: d.water || 0, hours: d.sleep || 0 });
+    const dt = new Date(k + "T12:00:00"); const has = d.known || i === 0;
+    out.push({ k, wd: ["S", "M", "T", "W", "T", "F", "S"][dt.getDay()], dl: dt.getDate() + " " + ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][dt.getMonth()], known: has,
+      effort: has ? effortOf(d, u.stepsGoal) : null, sleep: ss ? ss.score : null, energy: en && !en.est ? en.score : null,
+      water: has ? (d.water || 0) : null, hours: d.sleep || null, steps: has ? (d.steps || 0) : null, mins: has ? (d.mins || 0) : null, kcal: has && d.kcal ? d.kcal : null });
   }
   return out;
 };
@@ -222,4 +225,17 @@ export const walkingSteps = (recs, o) => {
   let steps = 0, ignored = 0;
   const out = bouts.map(b => { const ok = b.walk && b.c >= opt.minSteps; if (ok) steps += b.c; else ignored += b.c; return { s: b.s, e: b.e, c: b.c, ok }; });
   return { steps: Math.round(steps), ignored: Math.round(ignored), bouts: out };
+};
+
+// ── Trend numbers for a chart: average of the known days, best day, change vs the period before ──
+// partial=true: today is not finished yet (steps, effort, water…), so it is left out of the numbers (the chart still shows it)
+export const trendStats = (hist2n, key, n, partial) => {
+  const cur = partial ? hist2n.slice(-n, -1) : hist2n.slice(-n), prev = partial ? hist2n.slice(-2 * n - 1, -n - 1) : hist2n.slice(0, hist2n.length - n);
+  const vals = a => a.map(h => h[key]).filter(v => v !== null && v !== undefined);
+  const cv = vals(cur), pv = vals(prev);
+  const avg = a => a.length ? a.reduce((x, y) => x + y, 0) / a.length : null;
+  const ca = avg(cv), pa = avg(pv);
+  const best = cv.length ? Math.max(...cv) : null;
+  const change = ca !== null && pa && pv.length >= Math.ceil(n / 2) && cv.length >= Math.ceil(n / 3) ? Math.round((ca - pa) / pa * 100) : null;
+  return { avg: ca, best, change, days: cv.length, total: cv.reduce((x, y) => x + y, 0) };
 };

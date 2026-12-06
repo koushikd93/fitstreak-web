@@ -1,5 +1,5 @@
 // node apitest/scores.test.mjs — checks for src/scores.js (FitStreak 1.7.0)
-import { dk, effortOf, sleepScoreFor, energyFor, trainingStatus, sleepCoach, journalImpact, autoTagsFor, walkingSteps, scoreHistory, effortTarget, energyTweak } from "../src/scores.js";
+import { trendStats, dk, effortOf, sleepScoreFor, energyFor, trainingStatus, sleepCoach, journalImpact, autoTagsFor, walkingSteps, scoreHistory, effortTarget, energyTweak } from "../src/scores.js";
 
 let pass = 0, fail = 0;
 const ok = (c, m) => { if (c) pass++; else { fail++; console.log("FAIL:", m); } };
@@ -78,6 +78,13 @@ ok(!/missed|failed|lazy|lose|break|excuse/i.test([tsSteady, tsUp, tsNew].map(t =
 const hst = scoreHistory(u1, 7, NOW);
 ok(hst.length === 7 && hst[6].k === K(0), "7 days, today last");
 
+ok(hst[6].steps === 0 && hst[6].known && typeof hst[6].dl === "string", "history has steps + date label");
+const hs = [{ v: 100 }, { v: 100 }, { v: null }, { v: 150 }, { v: 200 }].map(x => ({ steps: x.v }));
+const tsx = trendStats(hs, "steps", 2);
+ok(tsx.avg === 175 && tsx.best === 200 && tsx.change === 75, "trend avg/best/change (" + JSON.stringify(tsx) + ")");
+ok(trendStats([{ steps: null }, { steps: 5 }], "steps", 1).change === null, "no change without earlier data");
+const tp = trendStats([{ steps: 100 }, { steps: 100 }, { steps: 200 }, { steps: 200 }, { steps: 10 }], "steps", 2, true);
+ok(tp.avg === 200 && tp.change === 100, "partial today left out (" + JSON.stringify(tp) + ")");
 // ── walking filter ──
 const t0 = new Date("2026-12-06T08:00:00").getTime(); const M = 60000;
 const pottering = []; for (let i = 0; i < 30; i++) if (i % 2 === 0) pottering.push([t0 + i * M, t0 + (i + 1) * M, 7 + (i % 5)]);

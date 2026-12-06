@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { buildPlan, reminderMinutes, formatTime, checkinTimes, hmToMin } from "./smartNotify.js";
-import { dayData, effortOf, effortLabel, sleepScoreFor, sleepLabel, energyFor, energyLabel, energyColor, effortTarget, energyTweak, scoreHistory, sleepCoach, JOURNAL_TAGS, AUTO_TAGS, autoTagsFor, journalImpact, trainingStatus, walkingSteps } from "./scores.js";
+import { dayData, effortOf, effortLabel, sleepScoreFor, sleepLabel, energyFor, energyLabel, energyColor, effortTarget, energyTweak, scoreHistory, sleepCoach, JOURNAL_TAGS, AUTO_TAGS, autoTagsFor, journalImpact, trainingStatus, walkingSteps, trendStats } from "./scores.js";
 
 const FOOD_DB = [
   { name: "Idli (2 pieces)", cal: 130, protein: 4, carbs: 26, fat: 1, category: "breakfast", region: "South India" },
@@ -525,6 +525,11 @@ function ExAnim({type,size=200,showLabel=false,color="auto"}){
   </svg>
 }
 
+// ── In-app dialogs (v1.7.1) ── replace the phone's plain alert()/confirm() boxes ("The page at … says").
+// notify(msg, {title, tone:"ok"|"warn"|"error"|"info", icon, action:{label, run}}) and ask(msg, {title, ok, danger}) return Promises.
+const DLG={set:null};
+const notify=(msg,opt)=>new Promise(res=>{const o={msg:String(msg||""),...(opt||{}),res};if(DLG.set)DLG.set(o);else{try{window.alert(o.msg)}catch{}res(true)}});
+const ask=(msg,opt)=>new Promise(res=>{const o={msg:String(msg||""),confirm:true,...(opt||{}),res};if(DLG.set)DLG.set(o);else{let r=false;try{r=window.confirm(o.msg)}catch{}res(r)}});
 const load=async()=>{try{const r=await window.storage.get("fs-v4");return r?JSON.parse(r.value):null}catch{return null}};
 const save=async s=>{try{await window.storage.set("fs-v4",JSON.stringify(s))}catch{}};
 // ── Cloud backup helpers (v1.2.0) ── fs-device-id = this phone's private backup code
@@ -878,10 +883,10 @@ export default function App(){
 
   // ── Accelerometer pedometer ──
   const startPedometer=()=>{
-    if(!window.DeviceMotionEvent){alert("Step counter not supported on this device.");return}
+    if(!window.DeviceMotionEvent){notify("This phone has no motion sensor FitStreak can use. You can still add steps yourself below.",{title:"Step counter not available",tone:"warn"});return}
     // Request permission on iOS 13+
     if(typeof DeviceMotionEvent.requestPermission==="function"){
-      DeviceMotionEvent.requestPermission().then(r=>{if(r==="granted")initPedometer();else alert("Motion sensor permission denied.")}).catch(()=>alert("Motion sensor permission error."));
+      DeviceMotionEvent.requestPermission().then(r=>{if(r==="granted")initPedometer();else notify("Allow motion access so FitStreak can count your steps.",{title:"Motion access needed",tone:"warn"})}).catch(()=>notify("The motion sensor could not be turned on. Please try again.",{title:"Step counter",tone:"error"}));
     }else{initPedometer()}
   };
   const initPedometer=()=>{
@@ -909,7 +914,7 @@ export default function App(){
   // ── GPS run tracker — uses ref so distance stays accurate ──
   const startRun=()=>{
     if(hasBgRun()){let ok=false;try{ok=localStorage.getItem("fs-bgloc-ok")==="1"}catch{}if(!ok){setLocDisc(true);return}setRunStarting(true);nativeSend({type:"runStart",mode:"run"});return}
-    if(!navigator.geolocation){alert("GPS not available.");return}
+    if(!navigator.geolocation){notify("This device has no GPS FitStreak can use.",{title:"GPS not available",tone:"warn"});return}
     setRunActive(true);setRunDist(0);setRunTime(0);
     runDistRef.current=0;lastPosRef.current={m:0,buf:[],anchor:null};
     requestWakeLock(); // Keep screen on during run
@@ -925,8 +930,8 @@ export default function App(){
       },
       (err)=>{
         console.warn("GPS error:",err);
-        if(err.code===1)alert("Location permission denied. Enable GPS in your browser settings.");
-        if(err.code===2)alert("GPS signal not available. Move to an open area.");
+        if(err.code===1)notify("Allow location for FitStreak in your phone settings to measure your run.",{title:"Location permission needed",tone:"warn"});
+        if(err.code===2)notify("Step outside or near a window and try again.",{title:"No GPS signal yet",tone:"warn"});
       },
       {enableHighAccuracy:true,maximumAge:0,timeout:15000}
     );
@@ -973,7 +978,7 @@ export default function App(){
       }
       if(d.type==="runUpdate"){
         setRunStarting(false);
-        if(d.error){setRunActive(false);alert(d.error);return}
+        if(d.error){setRunActive(false);notify(d.error,{title:"Couldn't start tracking",tone:"warn"});return}
         setRunActive(!!d.active);
         if(d.active){setRunDist(Number(d.km)||0);setRunTime(Number(d.secs)||0)}
       }
@@ -1167,8 +1172,8 @@ export default function App(){
   // Used in Profile screen to verify notifications actually fire on user's device.
   // Critical for ColorOS/MIUI users where scheduled notifications get killed by OS.
   const testNotification=()=>{
-    if(!window.ReactNativeWebView){alert("Test only works in the installed app");return;}
-    if(!window.__FITSTREAK_NOTIFICATIONS__){alert("This app version doesn't support notifications. Update from Play Store.");return;}
+    if(!window.ReactNativeWebView){notify("The test reminder works only in the FitStreak app from Google Play.",{title:"Open the app"});return;}
+    if(!window.__FITSTREAK_NOTIFICATIONS__){notify("This app version can't send reminders. Please update FitStreak from Google Play.",{title:"Update needed",tone:"warn"});return;}
     try{
       const fireDate=new Date(Date.now()+5000).toISOString();
       testPendingRef.current=true;
@@ -1179,8 +1184,8 @@ export default function App(){
         body:"If you see this, notifications work! \u{1F525}",
         fireDate
       }]);
-      alert("Test scheduled! \u23F1\uFE0F\n\nLock your phone NOW and wait 10 seconds.\n\nIf nothing appears, your phone is killing background notifications \u2014 follow the fix below.");
-    }catch(e){alert("Test failed: "+e.message)}
+      notify("Lock your phone now and wait 10 seconds. A test reminder should appear.\n\nIf nothing shows up, your phone may be stopping background notifications. Follow the steps below the Test button.",{title:"Test reminder scheduled",tone:"ok",icon:"\u23F1\uFE0F"});
+    }catch(e){notify("Something went wrong: "+e.message,{title:"Test didn't work",tone:"error"})}
   };
   
   // Request permission + schedule on first app open after onboarding
@@ -1190,7 +1195,7 @@ export default function App(){
   // ── APP UPDATE BANNER ──
   // Increment APP_VERSION when you push significant updates. Users will see a banner
   // to refresh the app. They tap "Update" → page reloads → fresh code from Vercel.
-  const APP_VERSION="1.7.0"; // bump this when pushing major updates
+  const APP_VERSION="1.7.1"; // bump this when pushing major updates
   const[showUpdateBanner,setShowUpdateBanner]=useState(false);
   useEffect(()=>{
     try{
@@ -1237,7 +1242,7 @@ export default function App(){
         if(data.type==="notificationScheduleResult"&&testPendingRef.current){
           testPendingRef.current=false;
           if(data.failed>0||data.scheduled===0){
-            alert("\u26A0\uFE0F Your phone could not schedule notifications.\n\nScheduled: "+data.scheduled+" \u00B7 Failed: "+data.failed+"\nPermission: "+data.permission+(data.error?"\nError: "+data.error:"")+"\n\nPlease take a screenshot and send it to support.");
+            notify("Scheduled: "+data.scheduled+" \u00B7 Failed: "+data.failed+"\nPermission: "+data.permission+(data.error?"\nError: "+data.error:"")+"\n\nPlease take a screenshot and send it to support.",{title:"Reminders couldn't be scheduled",tone:"warn"});
           }
         }
       }catch{}
@@ -1306,23 +1311,23 @@ export default function App(){
     setCloudBusy(true);
     const ok=await cloudSave(u,{force:true});
     setCloudBusy(false);
-    alert(ok?"\u2705 Backed up!":"Backup failed. Check your internet and try again.");
+    notify(ok?"Your progress is saved. Use your backup code to bring it back on any phone.":"Check your internet and try again.",ok?{title:"Backed up",tone:"ok"}:{title:"Backup didn't finish",tone:"error"});
   };
   const copyBackupCode=async()=>{
     const code=getDeviceId()||"";
-    try{await navigator.clipboard.writeText(code);setPop({type:"copied"})}catch{alert("Your backup code:\n\n"+code+"\n\nTake a screenshot and keep it safe.")}
+    try{await navigator.clipboard.writeText(code);setPop({type:"copied"})}catch{notify(code+"\n\nTake a screenshot and keep it safe.",{title:"Your backup code",icon:"\u{1F511}"})}
   };
   const cloudRestore=async()=>{
     const code=restoreCode.trim().toLowerCase();
-    if(!isUuid(code)){alert("That doesn't look like a backup code. It has 36 characters, like 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d");return}
-    if(code===getDeviceId()){alert("That is this phone's own backup code.");return}
+    if(!isUuid(code)){notify("A backup code has 36 characters, like 1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",{title:"Check the code",tone:"warn"});return}
+    if(code===getDeviceId()){notify("That is this phone's own backup code. Enter the code from your other phone.",{title:"Same phone",tone:"warn"});return}
     setRestoreLoading(true);
     try{
       const resp=await fetch("/api/user-sync",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action:"restore",deviceId:code})});
       const r=await resp.json().catch(()=>({}));
-      if(!resp.ok||!r.success){alert(r.error||"Restore failed. Check the code and your internet.");setRestoreLoading(false);return}
+      if(!resp.ok||!r.success){notify(r.error||"Check the code and your internet, then try again.",{title:"Restore didn't work",tone:"error"});setRestoreLoading(false);return}
       const when=r.updatedAt?new Date(r.updatedAt).toLocaleString():"";
-      if(!confirm("Restore backup of \""+(r.name||"User")+"\""+(when?" (saved "+when+")":"")+"?\n\nThis REPLACES the progress on this phone.")){setRestoreLoading(false);return}
+      if(!(await ask("Backup of \""+(r.name||"User")+"\""+(when?" (saved "+when+")":"")+" will REPLACE the progress on this phone.",{title:"Restore this backup?",ok:"Restore",danger:true}))){setRestoreLoading(false);return}
       cloudRestoringRef.current=true;clearTimeout(cloudTimerRef.current);
       const d=r.data||{};
       const put=(k,v)=>{try{if(v!==null&&v!==undefined)localStorage.setItem(k,JSON.stringify(v))}catch{}};
@@ -1331,9 +1336,9 @@ export default function App(){
       // Pro comes back ONLY if the server has a verified Razorpay payment for this code
       if(r.pro){try{localStorage.setItem("fs-pro","paid");localStorage.setItem("fs-pro-start",String(Date.now()))}catch{}}
       if(d.u&&d.u.onboarded)await save({...DU,...d.u});
-      alert("\u2705 Restored! The app will reload now.");
+      await notify("Your progress is back. FitStreak will reload now.",{title:"Restored",tone:"ok"});
       window.location.reload();
-    }catch(e){cloudRestoringRef.current=false;alert("Restore failed. Check your internet and try again.");setRestoreLoading(false)}
+    }catch(e){cloudRestoringRef.current=false;notify("Check your internet and try again.",{title:"Restore didn't work",tone:"error"});setRestoreLoading(false)}
   };
 
   // ── GOOGLE FIT INTEGRATION ──
@@ -1346,7 +1351,7 @@ export default function App(){
   
   const connectGoogleFit=()=>{
     if(!window.ReactNativeWebView){
-      alert("Google Fit sync only works in the installed app. Please use the app on your phone.");
+      notify("Google Fit sync only works in the installed app. Please use the app on your phone.");
       return;
     }
     setFitSyncing(true);
@@ -1381,7 +1386,7 @@ export default function App(){
             // Trigger first sync immediately
             setTimeout(()=>syncGoogleFit(),500);
           }else{
-            alert(`Could not connect Google Fit: ${data.error||"Unknown error"}`);
+            notify(`Could not connect Google Fit: ${data.error||"Unknown error"}`);
           }
         }
         
@@ -1640,6 +1645,8 @@ export default function App(){
   const[jTags,setJTags]=useState([]);           // habit-journal chips ticked in the Good morning sheet
   const[sleepPick,setSleepPick]=useState(0);     // hours picked in the Good morning sheet when there is no bedtime guess
   const[stepDetail,setStepDetail]=useState(false);
+  const[dlg,setDlg]=useState(null);DLG.set=setDlg; // v1.7.1 in-app dialog (notify / ask)
+  const[trendRange,setTrendRange]=useState(7);     // v1.7.1 Trends: 7 or 30 days
   const toggleJTag=k=>setJTags(t=>t.includes(k)?t.filter(x=>x!==k):[...t,k]);
   const addWater=d=>setU(x=>({...x,water:Math.max(0,Math.min(30,(x.water||0)+d))}));
   const setWaterGoal=g=>setU(x=>({...x,waterGoal:g}));
@@ -1963,8 +1970,19 @@ export default function App(){
       <div style={{display:"grid",gridTemplateColumns:"repeat(3, minmax(0, 1fr))",gap:8,marginBottom:12}}>
         {sRing(en?en.score:null,en?energyColor(en.score):"#7BD88F",en?(en.est?"~":"")+en.score:"--","ENERGY",en?energyLabel(en.score):"Log sleep","energy",en?`Energy ${en.score} of 100, ${energyLabel(en.score)}`:"Energy: log last night's sleep to see it")}
         {sRing(ssc?ssc.score:null,"#8CC8FF",ssc?String(ssc.score):"--","SLEEP",ssc?sleepLabel(ssc.score):"Not logged","sleep",ssc?`Sleep score ${ssc.score} of 100, ${sleepLabel(ssc.score)}`:"Sleep score: not logged yet")}
-        {sRing(efNow,"#FF6B35",String(efNow),"EFFORT",effortLabel(efNow)+" · aim "+efT,"effort",`Effort ${efNow} of 100, aim for about ${efT} today`)}
+        {sRing(efNow,"#FF6B35",String(efNow),"EFFORT",effortLabel(efNow)+" \u00B7 aim "+efT,"effort",`Effort ${efNow} of 100, aim for about ${efT} today`)}
       </div>
+
+      {/* Your week (v1.7.1): steps + sleep mini charts → Trends */}
+      {(()=>{const wk=scoreHistory(u,7);const sv=wk.map(h=>h.steps).filter(v=>v!==null);const hv=wk.map(h=>h.hours).filter(v=>v!==null);
+        const mini=(t,val,chart)=><div style={{flex:1,minWidth:0}}><p style={{fontSize:11,fontWeight:600,letterSpacing:1.2,color:"#B4AEB8"}}>{t}</p><p style={{fontSize:17,fontWeight:800,color:"#F5F2EE",margin:"2px 0 8px"}}>{val}</p>{chart}</div>;
+        return <button onClick={()=>openInsight("trends")} aria-label="Your week: open trends" style={{...SURF,width:"100%",textAlign:"left",borderRadius:20,padding:"14px 14px 12px",marginBottom:12,cursor:"pointer",fontFamily:"inherit",color:"#F5F2EE"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10}}><span style={{fontSize:11,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8"}}>YOUR WEEK</span><span style={{fontSize:12,fontWeight:700,color:"#8CC8FF"}}>{"Trends ›"}</span></div>
+          <div style={{display:"flex",gap:16}}>
+            {mini("STEPS · AVG",sv.length?fmtK(sv.reduce((a,b)=>a+b,0)/sv.length):"--",barChart(wk,{key:"steps",color:"#FF6B35",goal:u.stepsGoal||10000,h:54,mini:true}))}
+            {mini("SLEEP · AVG",hv.length?fmtDur(hv.reduce((a,b)=>a+b,0)/hv.length):"--",barChart(wk,{key:"hours",color:"#8CC8FF",goal:u.sleepGoal||8,max:Math.max((u.sleepGoal||8)*1.35,10),h:54,mini:true}))}
+          </div>
+        </button>})()}
 
       {/* Today's mission */}
       {mission&&<div id="fs-mission" style={{...SURF,borderRadius:24,padding:18,display:"flex",flexDirection:"column",gap:14,marginBottom:12}}>
@@ -2480,6 +2498,8 @@ export default function App(){
               <button role="switch" aria-checked={on} aria-label="Ignore small movements" onClick={()=>setStepFilter(!on)} style={{width:52,height:30,borderRadius:15,border:"none",background:on?"#7BD88F":"#3A3542",position:"relative",cursor:"pointer",flexShrink:0}}><span style={{position:"absolute",top:3,left:on?25:3,width:24,height:24,borderRadius:12,background:"#F5F2EE",transition:"left .2s"}}/></button>
             </div>
             <p style={{fontSize:12,lineHeight:"18px",color:"#B4AEB8",marginTop:6}}>{on?`Counting walking only: ${(hc.walk||0).toLocaleString()} steps. ${(hc.ignored||0).toLocaleString()} steps from moving around the room (short or very slow bursts) are left out.`:"Counting every step your phone recorded, including small moves around the room."}</p>
+            {(hc.bouts||[]).length>0&&(()=>{const hrs=Array.from({length:24},(_,i)=>({h:i,v:0}));(hc.bouts||[]).forEach(b=>{if(on&&!b.ok)return;const hh=new Date(b.s).getHours();hrs[hh].v+=b.c});const nowH=new Date().getHours();const rows=hrs.slice(5,Math.max(nowH+1,12)).map(x=>({...x,v:x.v||null}));
+              return <div style={{marginTop:12}}><p style={{fontSize:12,fontWeight:700,color:"#F5F2EE",marginBottom:8}}>Steps by hour</p>{barChart(rows,{key:"v",color:"#FF6B35",h:70,lab:(r,i)=>r.h%3===2||i===rows.length-1?(r.h%12===0?12:r.h%12)+(r.h<12?"a":"p"):""})}</div>})()}
             {(hc.bouts||[]).length>0&&<button onClick={()=>setStepDetail(x=>!x)} style={{background:"none",border:"none",color:"#8CC8FF",fontSize:12,fontWeight:700,cursor:"pointer",padding:"8px 0 0",fontFamily:"inherit"}}>{stepDetail?"Hide step details":"Show step details"}</button>}
             {stepDetail&&<div style={{marginTop:6,maxHeight:220,overflowY:"auto"}}>{[...(hc.bouts||[])].reverse().map((b,i)=><div key={i} style={{display:"flex",justifyContent:"space-between",fontSize:12,padding:"5px 0",borderTop:i?"1px solid rgba(255,255,255,0.05)":"none",color:b.ok?"#F5F2EE":"#8F8894"}}>
               <span>{clockOf(new Date(b.s))+" \u2013 "+clockOf(new Date(b.e))}</span><span>{b.c.toLocaleString()} {b.ok?"walking":"ignored"}</span></div>)}</div>}
@@ -2716,10 +2736,10 @@ export default function App(){
           {tile("week","Weekly Review",hi?"Jeet + agla challenge":"Wins + your next challenge","#7BD88F",()=>open("Weekly Review","weekly"))}
           {tile("day","Daily Report",hi?"Aaj ka AI analysis":"AI look at your day","#FF6B35",()=>open("Daily Report","daily"))}
           {tile("food","AI Food Scan",hi?"Photo se calories":"Calories from a photo","#F5A3C7",()=>{setFoodMode("scan");setTab("food")})}
-          {tile("form","AI Form Check",hi?"Workout ke dauraan":"During any workout","#8CC8FF",()=>alert(hi?"Koi bhi workout shuru karo aur exercise screen par “Snap Peak Form Photo” dabao.":"Start any workout and tap “Snap Peak Form Photo” on the exercise screen."))}
+          {tile("form","AI Form Check",hi?"Workout ke dauraan":"During any workout","#8CC8FF",()=>notify(hi?"Koi bhi workout shuru karo aur exercise screen par \u201CSnap Peak Form Photo\u201D dabao. AI aapka form check karke tips dega.":"Start any workout and tap \u201CSnap Peak Form Photo\u201D on the exercise screen. AI checks your posture and gives you tips.",{title:"AI Form Check",icon:"\u{1F4F7}",action:{label:hi?"Workout chuno":"Choose a workout",run:()=>setTab("home")}}))}
           {tile("body","Body Stats",hi?"Weight aur naap":"Weight & measurements","#FFB84D",()=>open("Body Tracking","body"))}
           {tile("goal","Goal Tracker",hi?"Target set karo":"Set & reach a target","#E6E1E8",()=>open("Goal Tracker","goal"))}
-          {tile("freeze","Streak Freeze",(u.freezeTokens||0)+" token"+((u.freezeTokens||0)===1?"":"s")+" saved","#8CC8FF",()=>alert("You have "+(u.freezeTokens||0)+" streak freeze token"+((u.freezeTokens||0)===1?"":"s")+".\n\nIf you skip a day, a token is used automatically and your streak stays safe."))}
+          {tile("freeze","Streak Freeze",(u.freezeTokens||0)+" token"+((u.freezeTokens||0)===1?"":"s")+" saved","#8CC8FF",()=>notify("You have "+(u.freezeTokens||0)+" streak freeze token"+((u.freezeTokens||0)===1?"":"s")+". If you skip a day, a token is used automatically and your streak stays safe.",{title:"Streak Freeze",icon:"\u2744\uFE0F"}))}
         </div>
       </div>}
 
@@ -3038,10 +3058,75 @@ export default function App(){
       <p style={{fontSize:10,color:"#B4AEB8",lineHeight:1.6,marginBottom:6}}><b style={{color:"#E94560"}}>If test fails on Realme/OPPO/OnePlus/Xiaomi/Vivo:</b></p>
       <p style={{fontSize:10,color:"#B4AEB8",lineHeight:1.6}}>Settings {"\u2192"} Apps {"\u2192"} FitStreak {"\u2192"} enable <b style={{color:"#F5F2EE"}}>Auto-launch / Auto-start</b>, set <b style={{color:"#F5F2EE"}}>Battery</b> to <b style={{color:"#F5F2EE"}}>"No restrictions"</b> or <b style={{color:"#F5F2EE"}}>"Unrestricted"</b>, and ensure <b style={{color:"#F5F2EE"}}>Notifications</b> are <b style={{color:"#F5F2EE"}}>Allowed</b>.</p>
     </div>
-    <button onClick={()=>{if(confirm("Reset all data?")){setU({...DU});setScr("onboarding");setOs(0)}}} style={{width:"100%",background:"transparent",border:"1px solid #E9456030",borderRadius:12,padding:10,color:"#E94560",fontSize:12,cursor:"pointer"}}>Reset Account</button>
+    <button onClick={()=>{ask("This deletes your streak, workouts, food, sleep and settings on this phone. It can't be undone.",{title:"Reset all data?",ok:"Reset",danger:true}).then(ok=>{if(ok){setU({...DU});setScr("onboarding");setOs(0)}})}} style={{width:"100%",background:"transparent",border:"1px solid #E9456030",borderRadius:12,padding:10,color:"#E94560",fontSize:12,cursor:"pointer"}}>Reset Account</button>
   </div>};
 
   // ── CHECK-IN SHEET (v1.6.0) ── bottom sheet for Good morning / Good night / meal questions
+  // ── CHARTS (v1.7.1) ── bar + line charts for Trends, Home "Your week" and steps by hour. Inline styles only.
+  const fmtK=v=>v>=10000?Math.round(v/1000)+"k":v>=1000?(Math.round(v/100)/10)+"k":String(Math.round(v));
+  const barChart=(rows,o)=>{
+    const{key,color,goal=0,max,fmt,h=120,showVals,mini,lab}=o;const n=rows.length;
+    const vals=rows.map(r=>r[key]).filter(v=>v!==null&&v!==undefined);
+    const mx=max||Math.max(goal*1.15,...vals.map(v=>v*1.1),1);
+    const every=n>14?Math.ceil(n/6):1;const gap=n>14?2:mini?4:6;
+    const label=(r,i)=>lab?lab(r,i):n<=7?(i===n-1?(mini?r.wd:"Today"):r.wd):(i%every===0&&n-1-i>=3)||i===n-1?(i===n-1?"Today":r.dl):"";
+    return <div style={{position:"relative"}}>
+      <div style={{position:"relative",display:"flex",alignItems:"flex-end",gap,height:h}}>
+        {goal>0&&<div aria-hidden="true" style={{position:"absolute",left:0,right:0,bottom:Math.min(goal/mx,1)*h,borderTop:"1.5px dashed rgba(255,255,255,0.3)",zIndex:1,pointerEvents:"none"}}></div>}
+        {rows.map((r,i)=>{const v=r[key];const none=v===null||v===undefined;const last=i===n-1;const hh=none?3:Math.max(3,Math.min(v/mx,1)*h);const hit=goal>0&&!none&&v>=goal;
+          return <div key={i} style={{flex:1,minWidth:0,height:"100%",display:"flex",flexDirection:"column",justifyContent:"flex-end",alignItems:"center"}}>
+            {showVals&&n<=7&&!none&&<span style={{fontSize:10,color:last?"#F5F2EE":"#B4AEB8",marginBottom:3,whiteSpace:"nowrap"}}>{fmt?fmt(v):v}</span>}
+            <div style={{width:"100%",maxWidth:n>14?12:mini?16:28,height:hh,borderRadius:n>14?3:mini?5:8,background:none?"rgba(255,255,255,0.07)":color,opacity:none||last?1:hit?0.9:0.5,transition:"height .5s ease"}}/>
+          </div>})}
+      </div>
+      <div style={{display:"flex",gap,marginTop:6}}>{rows.map((r,i)=><span key={i} style={{flex:1,minWidth:0,textAlign:"center",fontSize:10,color:i===n-1?"#F5F2EE":"#8F8894",fontWeight:i===n-1?700:500,whiteSpace:"nowrap",overflow:"visible",display:"flex",justifyContent:"center"}}>{label(r,i)}</span>)}</div>
+    </div>;
+  };
+  const lineChart=(rows,o)=>{
+    const{key,color,max=100,h=110}=o;const n=rows.length;const W=300;
+    const y=v=>h-(Math.min(v,max)/max)*(h-10)-5;
+    const pts=rows.map((r,i)=>r[key]===null||r[key]===undefined?null:[n===1?W/2:i/(n-1)*W,y(r[key])]);
+    const segs=[];let sg=[];pts.forEach(p=>{if(p)sg.push(p);else if(sg.length){segs.push(sg);sg=[]}});if(sg.length)segs.push(sg);
+    let d="",area="";segs.forEach(s=>{if(s.length===1){d+=`M${(s[0][0]-4).toFixed(1)} ${s[0][1].toFixed(1)} L${(s[0][0]+4).toFixed(1)} ${s[0][1].toFixed(1)} `;return}
+      d+=s.map((p,j)=>(j?"L":"M")+p[0].toFixed(1)+" "+p[1].toFixed(1)).join(" ")+" ";
+      area+=`M${s[0][0].toFixed(1)} ${h} `+s.map(p=>"L"+p[0].toFixed(1)+" "+p[1].toFixed(1)).join(" ")+` L${s[s.length-1][0].toFixed(1)} ${h} Z `});
+    const every=n>14?Math.ceil(n/6):1;const gid="lg-"+key;
+    return <div>
+      <svg viewBox={`0 0 ${W} ${h}`} preserveAspectRatio="none" width="100%" height={h} aria-hidden="true" style={{display:"block"}}>
+        <defs><linearGradient id={gid} x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor={color} stopOpacity="0.38"/><stop offset="100%" stopColor={color} stopOpacity="0"/></linearGradient></defs>
+        {[25,50,75].map(g=><line key={g} x1="0" x2={W} y1={y(g)} y2={y(g)} stroke="rgba(255,255,255,0.07)" strokeWidth="1" vectorEffect="non-scaling-stroke"/>)}
+        {area&&<path d={area} fill={`url(#${gid})`}/>}
+        {d&&<path d={d} fill="none" stroke={color} strokeWidth="2.5" strokeLinejoin="round" strokeLinecap="round" vectorEffect="non-scaling-stroke"/>}
+      </svg>
+      <div style={{display:"flex",marginTop:6}}>{rows.map((r,i)=><span key={i} style={{flex:1,minWidth:0,textAlign:"center",fontSize:10,color:i===n-1?"#F5F2EE":"#8F8894",fontWeight:i===n-1?700:500,whiteSpace:"nowrap",display:"flex",justifyContent:"center"}}>{n<=7?(i===n-1?"Today":r.wd):(i%every===0&&n-1-i>=3)||i===n-1?(i===n-1?"Today":r.dl):""}</span>)}</div>
+    </div>;
+  };
+
+  // ── DIALOG (v1.7.1) ── the in-app popup used by notify() / ask()
+  const Dlg=()=>{
+    if(!dlg)return null;
+    let m=dlg.msg;let tone=dlg.tone||"info";
+    if(/^✅/.test(m)){tone="ok";m=m.replace(/^✅\s*/,"")}else if(/^⚠/.test(m)){tone="warn";m=m.replace(/^⚠️?\s*/,"")}
+    const T={ok:["#7BD88F","✓","Done"],warn:["#FFB84D","!","Please check"],error:["#F5A3C7","!","Something went wrong"],info:["#8CC8FF","i","FitStreak"]}[tone]||["#8CC8FF","i","FitStreak"];
+    const title=dlg.title||(dlg.confirm?"Are you sure?":T[2]);
+    const close=v=>{const d=dlg;setDlg(null);if(d&&d.res)d.res(v)};
+    const b=(label,bg,fg,onClick,brd)=><button onClick={onClick} style={{flex:1,minHeight:48,borderRadius:16,border:brd||"none",background:bg,color:fg,fontSize:15,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>{label}</button>;
+    return <div role="dialog" aria-modal="true" aria-labelledby="fs-dlg-title" onClick={()=>close(dlg.confirm?false:true)} style={{position:"fixed",inset:0,zIndex:3000,background:"rgba(5,4,8,0.72)",backdropFilter:"blur(6px)",WebkitBackdropFilter:"blur(6px)",display:"flex",alignItems:"center",justifyContent:"center",padding:24,animation:"fadeIn .18s ease"}}>
+      <div onClick={e=>e.stopPropagation()} style={{width:"100%",maxWidth:360,background:"#16141B",border:"1px solid rgba(255,255,255,0.1)",borderRadius:24,padding:"26px 20px 18px",boxShadow:"0 24px 60px rgba(0,0,0,0.55)"}}>
+        <div aria-hidden="true" style={{width:56,height:56,borderRadius:28,background:T[0]+"22",border:"1px solid "+T[0]+"55",color:T[0],display:"flex",alignItems:"center",justifyContent:"center",fontSize:dlg.icon?26:24,fontWeight:800,margin:"0 auto 14px"}}>{dlg.icon||T[1]}</div>
+        <h2 id="fs-dlg-title" style={{fontSize:19,lineHeight:"24px",fontWeight:700,color:"#F5F2EE",textAlign:"center",marginBottom:8}}>{title}</h2>
+        <p style={{fontSize:14,lineHeight:"21px",color:"#B4AEB8",textAlign:"center",whiteSpace:"pre-line",wordBreak:"break-word",marginBottom:22}}>{m}</p>
+        {dlg.confirm?<div style={{display:"flex",gap:10}}>
+          {b(dlg.cancel||"Cancel","#211E27","#F5F2EE",()=>close(false),"1px solid rgba(255,255,255,0.12)")}
+          {b(dlg.ok||"OK",dlg.danger?"#E94560":"#FF6B35",dlg.danger?"#FFFFFF":"#1B0D06",()=>close(true))}
+        </div>:dlg.action?<div style={{display:"flex",flexDirection:"column",gap:8}}>
+          {b(dlg.action.label,"#FF6B35","#1B0D06",()=>{close(true);try{dlg.action.run()}catch{}})}
+          {b("Not now","transparent","#B4AEB8",()=>close(false))}
+        </div>:<div style={{display:"flex"}}>{b(dlg.ok||"Got it","#FF6B35","#1B0D06",()=>close(true))}</div>}
+      </div>
+    </div>;
+  };
+
   // ── INSIGHTS (v1.7.0): Energy · Sleep · Effort details, sleep coach, habit journal, training status ──
   const Insight=()=>{
     const SURF={background:"#16141B",border:"1px solid rgba(255,255,255,0.08)"};
@@ -3049,7 +3134,7 @@ export default function App(){
     const en=todayEnergy();const ss=sleepScoreFor(u,tk);const dd=dayData(u,tk);const ef=effortOf(dd,u.stepsGoal);const efT=effortTarget(en&&!en.est?en.score:null);
     const hist=scoreHistory(u,7);const K=insight;
     const enC=en?energyColor(en.score):"#7BD88F";
-    const TABS=[["energy","Energy",enC],["sleep","Sleep","#8CC8FF"],["effort","Effort","#FF6B35"]];
+    const TABS=[["energy","Energy",enC],["sleep","Sleep","#8CC8FF"],["effort","Effort","#FF6B35"],["trends","Trends","#F5F2EE"]];
     const lbl={fontSize:11,fontWeight:600,letterSpacing:1.5,color:"#B4AEB8",textTransform:"uppercase"};
     const card={...SURF,borderRadius:20,padding:16,marginBottom:12};
     const h2={fontSize:15,fontWeight:700,color:"#F5F2EE",marginBottom:8};
@@ -3153,15 +3238,43 @@ export default function App(){
       </>;
     }
 
+    if(K==="trends"){
+      const n=trendRange;const H2=scoreHistory(u,n*2,now);const H=H2.slice(-n);const S=(k,partial)=>trendStats(scoreHistory(u,n*2+1,now),k,n,partial);
+      const G=u.stepsGoal||10000;const sg=u.sleepGoal||8;const wg=u.waterGoal||8;const kg=kcalTarget(u);
+      const sSt=S("steps",true),sHr=S("hours"),sEn=S("energy"),sEf=S("effort",true),sMn=S("mins",true),sWa=S("water",true),sKc=S("kcal",true),sSc=S("sleep");
+      const goalDays=H.filter(h=>h.steps!==null&&h.steps>=G).length;const ts=trainingStatus(u,now);
+      const pill=(st,upGood)=>st.change===null?null:<span style={{fontSize:12,fontWeight:700,padding:"5px 10px",borderRadius:12,whiteSpace:"nowrap",flexShrink:0,background:st.change===0?"rgba(255,255,255,0.08)":(st.change>0)===upGood?"rgba(123,216,143,0.14)":"rgba(255,184,77,0.14)",color:st.change===0?"#B4AEB8":(st.change>0)===upGood?"#7BD88F":"#FFB84D"}}>{(st.change>0?"\u2191 ":st.change<0?"\u2193 ":"")+Math.abs(st.change)+"% vs previous "+n+" days"}</span>;
+      const tcard=(title,big,unit,st,upGood,chart,foot)=><div style={card}>
+        <div style={{marginBottom:14}}>
+          <p style={lbl}>{title}</p><p style={{fontSize:26,lineHeight:"30px",fontWeight:800,color:"#F5F2EE",marginTop:4}}>{big} <span style={{fontSize:12,fontWeight:600,color:"#B4AEB8"}}>{unit}</span></p>
+          {st.change!==null&&<div style={{marginTop:8}}>{pill(st,upGood)}</div>}
+        </div>
+        {chart}
+        {foot&&<div style={{display:"flex",flexWrap:"wrap",gap:"6px 16px",marginTop:12,paddingTop:10,borderTop:"1px solid rgba(255,255,255,0.06)"}}>{foot.map((f,i)=><span key={i} style={{fontSize:12,color:"#B4AEB8"}}>{f}</span>)}</div>}
+      </div>;
+      const avg=(st,f)=>st.avg===null?"--":f(st.avg);
+      body=<>
+        <div role="radiogroup" aria-label="Time range" style={{display:"flex",gap:8,marginBottom:12}}>{[[7,"7 days"],[30,"30 days"]].map(([v,l])=><button key={v} role="radio" aria-checked={n===v} onClick={()=>setTrendRange(v)} style={{minHeight:40,padding:"0 18px",borderRadius:20,border:"1px solid "+(n===v?"#F5F2EE":"rgba(255,255,255,0.12)"),background:n===v?"#F5F2EE":"transparent",color:n===v?"#0B0A0E":"#B4AEB8",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>{l}</button>)}</div>
+        {tcard("Steps",avg(sSt,v=>Math.round(v).toLocaleString()),"avg / day",sSt,true,barChart(H,{key:"steps",color:"#FF6B35",goal:G,fmt:fmtK,showVals:true}),["- - Goal "+fmtK(G),"Best day "+(sSt.best!==null?sSt.best.toLocaleString():"--"),"Goal reached "+goalDays+" of "+n+" days"])}
+        {tcard("Sleep",avg(sHr,v=>fmtDur(v)),"avg / night",sHr,true,barChart(H,{key:"hours",color:"#8CC8FF",goal:sg,max:Math.max(sg*1.35,10),fmt:v=>(Math.round(v*10)/10)+"h",showVals:true}),["- - Goal "+sg+" h","Sleep score avg "+(sSc.avg!==null?Math.round(sSc.avg):"--"),sHr.days+" of "+n+" nights logged"])}
+        {tcard("Energy",avg(sEn,v=>Math.round(v)),"avg score",sEn,true,lineChart(H,{key:"energy",color:"#7BD88F"}),["Charged days (75+): "+H.filter(h=>h.energy!==null&&h.energy>=75).length,sEn.days?"Best "+sEn.best:"Log sleep to see Energy"])}
+        {tcard("Effort",avg(sEf,v=>Math.round(v)),"avg / day",sEf,true,barChart(H,{key:"effort",color:"#FFB84D",max:100,showVals:true}),["Training status: "+ts.label,"Strong days (55+): "+H.filter(h=>h.effort!==null&&h.effort>=55).length])}
+        {tcard("Workouts",Math.round(sMn.total||0),"min total",sMn,true,barChart(H,{key:"mins",color:"#F5A3C7",showVals:true}),[H.filter(h=>h.mins>0).length+" active days","Avg "+(sMn.avg!==null?Math.round(sMn.avg):0)+" min / day"])}
+        {tcard("Water",avg(sWa,v=>Math.round(v*10)/10),"glasses / day",sWa,true,barChart(H,{key:"water",color:"#5EC8E5",goal:wg,showVals:true}),["- - Goal "+wg+" glasses","Goal reached "+H.filter(h=>h.water!==null&&h.water>=wg).length+" of "+n+" days"])}
+        {sKc.days>0&&tcard("Calories eaten",avg(sKc,v=>Math.round(v).toLocaleString()),"kcal / day",sKc,false,barChart(H,{key:"kcal",color:"#B48CFF",goal:kg,fmt:fmtK,showVals:true}),["- - Target "+kg.toLocaleString()+" kcal",sKc.days+" days logged"])}
+        <p style={{fontSize:11,lineHeight:"16px",color:"#8F8894",margin:"0 4px 16px"}}>Charts use what you log in FitStreak and your phone's step count. Averages and changes leave out today until the day is over. Days with nothing logged show as a small grey mark.</p>
+      </>;
+    }
+
     return <div className="screen-wrap" style={{padding:"0 20px",position:"relative",zIndex:1}}>
       <div style={{display:"flex",alignItems:"center",gap:12,marginBottom:16,minHeight:48}}>
         <button onClick={()=>setTab("home")} aria-label="Back to home" style={{...SURF,width:44,height:44,borderRadius:22,display:"flex",alignItems:"center",justifyContent:"center",cursor:"pointer"}}>
           <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true" style={{fill:"none",stroke:"#F5F2EE",strokeWidth:2,strokeLinecap:"round",strokeLinejoin:"round"}}><path d="M15 18l-6-6 6-6"/></svg>
         </button>
-        <h1 style={{fontSize:22,fontWeight:700,color:"#F5F2EE"}}>{"Today's scores"}</h1>
+        <h1 style={{fontSize:22,fontWeight:700,color:"#F5F2EE"}}>{K==="trends"?"Your trends":"Today's scores"}</h1>
       </div>
       <div role="tablist" style={{...SURF,display:"flex",gap:4,padding:4,borderRadius:18,marginBottom:14}}>
-        {TABS.map(([id,l,c])=><button key={id} role="tab" aria-selected={K===id} onClick={()=>setInsight(id)} style={{flex:1,minHeight:44,border:"none",borderRadius:14,background:K===id?c:"transparent",color:K===id?"#1B0D06":"#B4AEB8",fontSize:14,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>{l}</button>)}
+        {TABS.map(([id,l,c])=><button key={id} role="tab" aria-selected={K===id} onClick={()=>setInsight(id)} style={{flex:1,minWidth:0,minHeight:44,border:"none",borderRadius:14,background:K===id?c:"transparent",color:K===id?"#1B0D06":"#B4AEB8",fontSize:13,fontWeight:700,cursor:"pointer",fontFamily:"inherit"}}>{l}</button>)}
       </div>
       {body}
     </div>;
@@ -3298,7 +3411,7 @@ export default function App(){
       </div>
       <button onClick={dismissUpdate} style={{background:"#1B0D06",border:"none",borderRadius:10,padding:"7px 14px",color:"#FFB84D",fontSize:12,fontWeight:800,cursor:"pointer",flexShrink:0}}>Update</button>
     </div>}
-    {Nav()}{Popup()}{Sheet()}
+    {Nav()}{Popup()}{Sheet()}{Dlg()}
     {xpa&&<div style={{position:"fixed",top:"40%",left:"50%",transform:"translate(-50%,-50%)",zIndex:200,animation:"xpFloat 2s ease-out forwards",pointerEvents:"none"}}><div style={{fontSize:32,fontWeight:900,color:"#FF6B35",textShadow:"0 0 30px #FF6B3560"}}>+{xpa} XP</div></div>}
   </div>
 }

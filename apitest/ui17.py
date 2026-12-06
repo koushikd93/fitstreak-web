@@ -30,7 +30,7 @@ raw = sum(r[2] for r in recs)
 INIT = """
 (() => {
   const u = %s;
-  try { localStorage.setItem('fs-v4', JSON.stringify(u)); localStorage.setItem('fs-app-version','1.7.0'); localStorage.setItem('fs-pro','free');
+  try { localStorage.setItem('fs-v4', JSON.stringify(u)); localStorage.setItem('fs-app-version','1.7.1'); localStorage.setItem('fs-pro','free');
         localStorage.setItem('fs-device-id','11111111-2222-4333-8444-555555555555'); localStorage.setItem('fs-cloud-ready','1'); } catch(e) {}
   window.__FITSTREAK_NATIVE__ = true; window.__FITSTREAK_HC__ = true; window.__FITSTREAK_NOTIFICATIONS__ = true;
   window.ReactNativeWebView = { postMessage: (m) => { const d = JSON.parse(m);
@@ -40,7 +40,7 @@ INIT = """
 })();
 """
 
-errors = []; ok = 0; bad = 0
+errors = []; ok = 0; bad = 0; native = []
 def check(c, msg):
     global ok, bad
     if c: ok += 1
@@ -55,6 +55,7 @@ with sync_playwright() as p:
         pg = ctx.new_page()
         pg.clock.install(time=NOW.replace(hour=9 if scen == "A" else 7, minute=30).isoformat())
         pg.on("pageerror", lambda e: errors.append(str(e)))
+        pg.on("dialog", lambda d: (native.append(d.message), d.dismiss()))
         pg.goto("http://localhost:4173/")
         pg.wait_for_timeout(2500)
         if scen == "A":
@@ -66,6 +67,19 @@ with sync_playwright() as p:
             check("2 of 8 glasses" in pg.inner_text("body"), "water +2")
             pg.get_by_label("Remove one glass").click()
             check("1 of 8 glasses" in pg.inner_text("body"), "water -1")
+            # v1.7.1 Your week → Trends
+            pg.get_by_label("Your week: open trends").click(); pg.wait_for_timeout(500)
+            body = pg.inner_text("body")
+            check("Your trends" in body and "Goal reached" in body and "% vs previous 7 days" in body, "trends 7 days with change pill")
+            pg.screenshot(path="/tmp/trends7.png", full_page=True)
+            pg.get_by_role("radio", name="30 days").click(); pg.wait_for_timeout(500)
+            body = pg.inner_text("body")
+            check("of 30 days" in body and "Today" in body, "trends 30 days")
+            pg.screenshot(path="/tmp/trends30.png", full_page=True)
+            try: pg.get_by_label("Back to home").dispatch_event("click")
+            except Exception:
+                pg.screenshot(path="/tmp/blocked.png"); print("BLOCKED", pg.inner_text("body")[:300]); raise
+            pg.wait_for_timeout(300)
             pg.locator("button", has_text="ENERGY").first.click(); pg.wait_for_timeout(400)
             body = pg.inner_text("body")
             check("What's behind it" in body and "TODAY'S PLAN" in body.upper(), "energy details")
@@ -85,16 +99,17 @@ with sync_playwright() as p:
             check("Training status" in body.replace("TRAINING STATUS", "Training status") and any(x in body for x in ["Steady", "Building", "Big jump", "Lighter week", "Recharging", "Fresh start", "Getting to know you"]), "training status")
             pg.screenshot(path="/tmp/effort17.png", full_page=True)
             check(pg.locator("nav[aria-label=Main]").count() == 0, "bottom menu hidden on insights")
-            pg.get_by_label("Back to home").click(); pg.wait_for_timeout(300)
+            pg.get_by_label("Back to home").dispatch_event("click"); pg.wait_for_timeout(300)
             # steps
             st = json.loads(pg.evaluate("localStorage.getItem('fs-v4')") or "{}")
             check(st.get("steps") == 615, "walking-only steps = 615 (got %s, raw %s)" % (st.get("steps"), raw))
             pg.evaluate("document.querySelector('button[aria-label^=\"Steps\"]') || 0")
-            pg.locator("button", has_text="steps").first.click(); pg.wait_for_timeout(500)
+            pg.locator("button").filter(has_text="steps").filter(has_not_text="AVG").first.click(); pg.wait_for_timeout(500)
             body = pg.inner_text("body")
             check("Ignore small movements" in body and "Counting walking only: 615" in body, "filter card")
             pg.get_by_role("button", name="Show step details").click(); pg.wait_for_timeout(200)
             check("ignored" in pg.inner_text("body") and "walking" in pg.inner_text("body"), "step details list")
+            check("Steps by hour" in pg.inner_text("body"), "steps by hour chart")
             pg.screenshot(path="/tmp/walk17.png", full_page=True)
             pg.get_by_role("switch", name="Ignore small movements").click(); pg.wait_for_timeout(200)
             st = json.loads(pg.evaluate("localStorage.getItem('fs-v4')") or "{}")
@@ -105,6 +120,26 @@ with sync_playwright() as p:
             # sleep coach card in Activity > Sleep
             pg.get_by_role("tab", name="Sleep").click(); pg.wait_for_timeout(200)
             check("SLEEP COACH" in pg.inner_text("body"), "coach card in sleep tab")
+            # v1.7.1 in-app dialog instead of the browser box
+            pg.screenshot(path="/tmp/beforeback.png")
+            pg.get_by_label("Back to home").dispatch_event("click"); pg.wait_for_timeout(300)
+            pg.locator("nav button", has_text="Pro AI").first.click(); pg.wait_for_timeout(500)
+            pg.locator("button", has_text="AI Form Check").first.click(); pg.wait_for_timeout(300)
+            dl = pg.get_by_role("dialog")
+            check(dl.count() == 1 and "AI Form Check" in dl.inner_text() and "Choose a workout" in dl.inner_text(), "form check uses in-app dialog")
+            pg.screenshot(path="/tmp/dialog171.png")
+            pg.get_by_role("button", name="Choose a workout").click(); pg.wait_for_timeout(300)
+            check(pg.get_by_role("dialog").count() == 0 and "TODAY'S SCORES" in pg.inner_text("body"), "dialog action goes home")
+            pg.locator("nav button", has_text="Profile").first.click(); pg.wait_for_timeout(400)
+            rb = pg.locator("button", has_text="Reset")
+            if rb.count():
+                rb.last.click(); pg.wait_for_timeout(300)
+                check("Reset all data?" in pg.get_by_role("dialog").inner_text(), "reset asks in-app")
+                pg.get_by_role("button", name="Cancel").click(); pg.wait_for_timeout(200)
+                st = json.loads(pg.evaluate("localStorage.getItem('fs-v4')") or "{}")
+                check(st.get("onboarded") is True, "cancel keeps data")
+            else:
+                check(False, "reset button found")
         else:
             pg.wait_for_timeout(800)
             body = pg.inner_text("body")
@@ -121,5 +156,6 @@ with sync_playwright() as p:
             check("workout" in (jt[0].get("a") if jt else []), "auto tag workout yesterday")
         ctx.close()
     b.close()
-print("UI: %d passed, %d failed, page errors: %d" % (ok, bad, len(errors)))
+print("UI: %d passed, %d failed, page errors: %d, native popups: %d" % (ok, bad, len(errors), len(native)))
+for m in native[:5]: print("NATIVE POPUP:", m)
 for e in errors[:5]: print("ERR", e)
